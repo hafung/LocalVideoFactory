@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDraftEditPlan } from '../../shared/edit-plan.js';
 import type { MediaAsset } from '../../shared/library.js';
+import { planDraft } from '../composition/planner.js';
 import { resolveEditPlan } from '../composition/resolver.js';
 import { LibraryDatabase } from './database.js';
-import { selectBroll, fillShortLocalVideos } from './selector.js';
+import { selectBroll, fillShortLocalVideos, fillMatchedLocalImages, selectSemanticBroll } from './selector.js';
+import { SemanticReranker } from './semantic.js';
 
 it('keeps two short related sentences on one continuous B-roll shot', () => {
   const database = new LibraryDatabase(':memory:');
@@ -92,5 +94,89 @@ it('prefers an equally relevant asset that was not used in the previous video', 
   const plan = resolveEditPlan(draft, { narration: { audioPath: '/voice.wav', durationMs: 2000,
     segments: [{ id: 'scene-001', text: '产品展示。', startMs: 0, endMs: 2000 }] } });
   expect(selectBroll(plan, database, undefined, { avoidAssetIds: ['a'] }).scenes[0].visual.assetId).toBe('b');
+  database.close();
+});
+
+it('matches local media tagged with a compound Chinese manual tag in both rule and LLM scene modes', () => {
+  const database = new LibraryDatabase(':memory:');
+  database.upsert({
+    id: 'fur-video', filePath: 'D:\\Users\\admin\\Download\\KF2537\\clip1.mp4', fingerprint: 'f'.repeat(64),
+    type: 'video', name: 'clip1.mp4', durationMs: 6000, width: 1080, height: 1920, fps: 30, hasAudio: false,
+    tags: ['kf2537', '视频', '竖屏', '人工皮草'], autoTags: ['kf2537', '视频', '竖屏'], manualTags: ['人工皮草'],
+    transcript: '', license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-11-30T00:00:00.000Z'
+  });
+  const draft = planDraft({ script: '人工皮草的制作过程，以及成品展示。', voiceId: 'vivian' });
+  const resolvedRule = resolveEditPlan(draft, { narration: { audioPath: '/voice.wav', durationMs: 4000,
+    segments: [{ id: draft.scenes[0].id, text: draft.scenes[0].script, startMs: 0, endMs: 4000 }] } });
+  expect(selectBroll(resolvedRule, database).scenes[0].visual.assetId).toBe('fur-video');
+
+  // Even if the local LLM planner replaces keywords with unrelated B-roll phrasing, the manual tag still matches.
+  const llmDraft = {
+    ...draft,
+    scenes: draft.scenes.map(scene => ({
+      ...scene,
+      visual: {
+        ...scene.visual,
+        intent: { ...scene.visual.intent, planningSource: 'llm' as const, keywords: ['纺织车间', '缝纫机特写', '人造毛料'], searchQuery: 'textile factory sewing' }
+      }
+    }))
+  };
+  const resolvedLlm = resolveEditPlan(llmDraft, { narration: { audioPath: '/voice.wav', durationMs: 4000,
+    segments: [{ id: llmDraft.scenes[0].id, text: llmDraft.scenes[0].script, startMs: 0, endMs: 4000 }] } });
+  expect(selectBroll(resolvedLlm, database).scenes[0].visual.assetId).toBe('fur-video');
+  database.close();
+});
+
+it('fills matched local images in <=2s slots while leaving unmatched scenes intact for online video fallback', () => {
+  const database = new LibraryDatabase(':memory:');
+  for (const [index, id] of ['img-1', 'img-2', 'img-3'].entries()) {
+    database.upsert({
+      id, filePath: `/fur/${id}.jpg`, fingerprint: String(index + 1).repeat(64),
+      type: 'image', name: `${id}.jpg`, width: 1080, height: 1920, hasAudio: false,
+      tags: ['图片', '竖屏', '人工皮草'], autoTags: ['图片', '竖屏'], manualTags: ['人工皮草'],
+      transcript: '', license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-11-30T00:00:00.000Z'
+    });
+  }
+  const draft = planDraft({ script: '人工皮草的制作过程，以及成品展示。', voiceId: 'vivian' });
+  const resolved = resolveEditPlan(draft, { narration: { audioPath: '/voice.wav', durationMs: 4500,
+    segments: [{ id: draft.scenes[0].id, text: draft.scenes[0].script, startMs: 0, endMs: 4500 }] } });
+  const filled = fillMatchedLocalImages(resolved, database);
+  expect(filled.scenes.map(scene => scene.visual.type)).toEqual(['image', 'image', 'image']);
+  expect(filled.scenes.every(scene => scene.endMs - scene.startMs <= 2000)).toBe(true);
+  expect(new Set(filled.scenes.map(scene => scene.visual.assetId)).size).toBe(3);
+
+  const unrelatedDraft = planDraft({ script: '太空火箭发射升空。', voiceId: 'vivian' });
+  const unrelatedResolved = resolveEditPlan(unrelatedDraft, { narration: { audioPath: '/voice.wav', durationMs: 4500,
+    segments: [{ id: unrelatedDraft.scenes[0].id, text: unrelatedDraft.scenes[0].script, startMs: 0, endMs: 4500 }] } });
+  const untouched = fillMatchedLocalImages(unrelatedResolved, database);
+  expect(untouched).toBe(unrelatedResolved);
+  expect(untouched.scenes).toHaveLength(1);
+  database.close();
+});
+
+it('uses semantic reranker fallback for synonym-tagged local videos above threshold', async () => {
+  const database = new LibraryDatabase(':memory:');
+  database.upsert({
+    id: 'synonym-fur', filePath: '/media/coat.mp4', fingerprint: '9'.repeat(64),
+    type: 'video', name: 'coat.mp4', durationMs: 5000, width: 1080, height: 1920, fps: 30, hasAudio: false,
+    tags: ['视频', '貂绒大衣'], autoTags: ['视频'], manualTags: ['貂绒大衣'],
+    transcript: '', license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-11-30T00:00:00.000Z'
+  });
+  database.upsert({
+    id: 'unrelated', filePath: '/media/beach.mp4', fingerprint: '8'.repeat(64),
+    type: 'video', name: 'beach.mp4', durationMs: 5000, width: 1080, height: 1920, fps: 30, hasAudio: false,
+    tags: ['视频', '沙滩'], autoTags: ['视频'], manualTags: ['沙滩'],
+    transcript: '', license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-11-30T00:00:00.000Z'
+  });
+  const draft = planDraft({ script: '人工皮草的制作过程，以及成品展示。', voiceId: 'vivian' });
+  const resolved = resolveEditPlan(draft, { narration: { audioPath: '/voice.wav', durationMs: 3000,
+    segments: [{ id: draft.scenes[0].id, text: draft.scenes[0].script, startMs: 0, endMs: 3000 }] } });
+  expect(selectBroll(resolved, database).scenes[0].visual.type).toBe('kinetic-text');
+
+  const embed = vi.fn(async (texts: string[]) => texts.map(text =>
+    text.includes('Query:') ? [1, 0] : text.includes('貂绒大衣') ? [0.9, 0.43] : [0.1, 0.99]
+  ));
+  const matched = await selectSemanticBroll(resolved, database, new SemanticReranker({ embed }), { videoOnly: true });
+  expect(matched.scenes[0].visual.assetId).toBe('synonym-fur');
   database.close();
 });

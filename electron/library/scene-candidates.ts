@@ -1,8 +1,9 @@
 import type { EditPlan, Scene } from '../../shared/edit-plan.js';
 import { SearchAssetsRequestSchema, type MediaAsset } from '../../shared/library.js';
 import type { SceneCandidate, SceneCandidateResult } from '../../shared/scene-candidates.js';
+import { extractChineseKeywords } from '../composition/segmenter.js';
 import type { LibraryDatabase } from './database.js';
-import { searchAssets } from './search.js';
+import { searchAssets, type SearchAssetsOptions } from './search.js';
 import { sceneOffsets } from './scene-offsets.js';
 import type { SemanticReranker } from './semantic.js';
 import path from 'node:path';
@@ -10,25 +11,37 @@ import { sceneRange } from './scene-range.js';
 
 const weakWords = new Set(['你好', '您好', '大家好', '嗨', '欢迎', '谢谢', '感谢', '再见', '好的', '是的', '我们', '你们', '他们', '今天', '现在']);
 
+export function sceneSearchContext(plan: EditPlan, scenes: Scene | Scene[]): SearchAssetsOptions {
+  const list = Array.isArray(scenes) ? scenes : [scenes];
+  return {
+    sceneText: list.map(item => item.script).join('\n'),
+    storyText: [plan.input.visualBrief, plan.input.script.slice(0, 600)].filter(Boolean).join('\n')
+  };
+}
+
 export function sceneSearchIntent(plan: EditPlan, scene: Scene, manualQuery = ''): Pick<SceneCandidateResult, 'query' | 'querySource'> {
   if (manualQuery.trim()) return { query: manualQuery.trim(), querySource: 'manual' };
   const strong = (words: string[]) => words.filter(word => !weakWords.has(word) && word.length > 1);
   const sceneWords = strong(scene.visual.intent.keywords);
-  if (scene.visual.intent.planningSource === 'llm' && sceneWords.length) return { query: sceneWords.join(' ').slice(0, 500), querySource: 'scene' };
+  const scriptWords = strong(extractChineseKeywords(scene.script, 5));
+  if (scene.visual.intent.planningSource === 'llm' && sceneWords.length) {
+    const merged = [...new Set([...sceneWords, ...scriptWords, ...strong(plan.input.storyKeywords)])].slice(0, 12);
+    return { query: merged.join(' ').slice(0, 500), querySource: 'scene' };
+  }
   const storyWords = [...new Set(strong([
     ...(plan.input.visualBrief ? plan.input.visualBrief.split(/[\s,，。;；]+/u) : []),
     ...plan.input.storyKeywords,
     ...plan.scenes.filter(item => item.id !== scene.id).flatMap(item => item.visual.intent.keywords)
   ]))].slice(0, 6);
-  const words = [...new Set([...sceneWords, ...storyWords])].slice(0, 8);
+  const words = [...new Set([...sceneWords, ...scriptWords, ...storyWords])].slice(0, 10);
   return words.length ? { query: words.join(' '), querySource: storyWords.length ? 'story' : 'scene' }
     : { query: '', querySource: 'none' };
 }
 
-function semanticSceneQuery(plan: EditPlan, scene: Scene, intent: Pick<SceneCandidateResult, 'query' | 'querySource'>): string {
-  if (!intent.query || intent.querySource === 'manual') return intent.query;
+export function semanticSceneQuery(plan: EditPlan, scene: Scene, intent: Pick<SceneCandidateResult, 'query' | 'querySource'>): string {
+  if (intent.querySource === 'manual') return intent.query;
   const parts = [plan.input.visualBrief && `画面方向：${plan.input.visualBrief}`,
-    `整篇文案：${plan.input.script.slice(0, 600)}`, `当前分镜：${scene.script}`, `画面关键词：${intent.query}`];
+    `整篇文案：${plan.input.script.slice(0, 600)}`, `当前分镜：${scene.script}`, intent.query && `画面关键词：${intent.query}`];
   return parts.filter(Boolean).join('\n');
 }
 
@@ -69,7 +82,7 @@ export async function listSceneCandidates(plan: EditPlan, sceneId: string, datab
   const ranked = intent.query ? searchAssets(database, SearchAssetsRequestSchema.parse({
     query: intent.query, types: ['video', 'image'], orientation: scene.visual.intent.orientation,
     minDurationMs: duration, limit: 100
-  })).filter(item => usable(item.asset, duration)) : [];
+  }), options.query ? {} : sceneSearchContext(plan, targets)).filter(item => usable(item.asset, duration)) : [];
   const relatedIds = new Set(ranked.map(item => item.asset.id));
   const inventory = database.list(10000).filter(asset => usable(asset, duration));
   let semanticScores = new Map<string, number>();

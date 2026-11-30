@@ -6,7 +6,8 @@ import { MusicPanel } from './MusicPanel';
 
 const api = () => window.voxweave!;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
-const splitTags = (value: string) => [...new Set(value.split(/[,，\n]/u).map(tag => tag.trim()).filter(Boolean))];
+const splitTags = (value: string) => [...new Set(value.split(/[,，、\n]/u).map(tag => tag.trim()).filter(Boolean))];
+const assetTypeLabels: Record<MediaAsset['type'], string> = { video: '视频', image: '图片', audio: '音频' };
 
 type TagEditorLocation = 'card' | 'preview';
 
@@ -142,9 +143,9 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
     {error && <p className="library-error" role="alert">{error}</p>}
     {tab === 'local' ? <>
       <div className="library-toolbar">
-        <label className="library-search"><Search size={17} aria-hidden="true"/><input aria-label="搜索本地素材" placeholder="搜索名称、标签（支持中英文）" value={query} onChange={event => { setQuery(event.target.value); selectAssets([]); setTagEditor(undefined); }}/></label>
+        <label className="library-search"><Search size={16} aria-hidden="true"/><input aria-label="搜索本地素材" placeholder="搜索名称、标签（支持中英文）" value={query} onChange={event => { setQuery(event.target.value); selectAssets([]); setTagEditor(undefined); }}/></label>
         <select aria-label="素材类型" value={type} onChange={event => { setType(event.target.value as typeof type); selectAssets([]); setTagEditor(undefined); }}><option value="">全部类型</option><option value="video">视频</option><option value="image">图片</option><option value="audio">音频</option></select>
-        <button disabled={!!busy} onClick={() => void importMedia(type || undefined)}><FolderOpen size={16} aria-hidden="true"/> 批量导入</button>
+        <button className="library-primary-btn" disabled={!!busy} onClick={() => void importMedia(type || undefined)}><FolderOpen size={15} aria-hidden="true"/> 批量导入</button>
       </div>
       <p className="library-hint">自动标签来自文件名、目录、媒体属性与中英文词库；不会将本地媒体上传。原文件请保留在原位置。</p>
       <div className="library-selection"><label><input type="checkbox" disabled={!!busy || !assets.length}
@@ -161,10 +162,10 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
           <button type="submit" disabled={!!busy || !splitTags(batchTags).length}>为 {selected.length} 条追加</button>
         </form>}
         <div className="library-toolbar">
-          <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={16} aria-hidden="true"/> 重新自动标记</button>
-          <button disabled={!!busy} onClick={() => setConfirmRemove(true)}><Trash2 size={16} aria-hidden="true"/> 移出素材库</button>
+          <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={15} aria-hidden="true"/> 重新自动标记</button>
+          <button className="library-danger-btn" disabled={!!busy} onClick={() => setConfirmRemove(true)}><Trash2 size={15} aria-hidden="true"/> 移出素材库</button>
         </div>
-        {confirmRemove && <div className="library-confirm">移出 {selected.length} 个索引？原文件保留，引用这些素材的工程后续可能无法重新生成。<button disabled={!!busy} onClick={() => run('移出素材…', async () => {
+        {confirmRemove && <div className="library-confirm"><span>移出 {selected.length} 个索引？原文件保留，引用这些素材的工程后续可能无法重新生成。</span><button className="library-danger-btn" disabled={!!busy} onClick={() => run('移出素材…', async () => {
           await api().removeAssets(selected);
           selectAssets([]);
           if (previewId && selected.includes(previewId)) showPreview();
@@ -181,28 +182,37 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         {renderTagEditor(preview, 'preview')}
       </div>}
       <div className="asset-grid">{assets.map(asset => <article className="asset-card" key={asset.id}>
-        <label className="asset-select"><input type="checkbox" disabled={!!busy} checked={selected.includes(asset.id)}
-          onChange={event => selectAssets(event.target.checked ? [...selected, asset.id] : selected.filter(id => id !== asset.id))}/> 选择</label>
-        <button className="asset-thumbnail" onClick={() => showPreview(asset.id)} aria-label={`预览 ${asset.name}`}>
-          {asset.thumbnailPath ? <img loading="lazy" src={`voxweave-library://${asset.id}/thumbnail`} alt=""/> : <span>{asset.type === 'audio' ? '音频 · 点击试听' : '点击预览'}</span>}
-        </button>
-        <b title={asset.name}>{asset.name}</b><small>{asset.type} {asset.durationMs ? `${(asset.durationMs / 1000).toFixed(1)} 秒` : ''} {asset.width ? `${asset.width} × ${asset.height}` : ''}</small>
-        <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag}>{tag}</span>)}</div>
-        {renderTagEditor(asset, 'card')}
-        <small>{isOnlineSource(asset.license.source) ? onlineSourceInfo[asset.license.source].name : asset.license.source === 'openverse' ? `Openverse · ${asset.license.author}` : '用户导入'}</small>
-        {asset.license.source === 'openverse' && <details className="music-credits"><summary>许可与署名</summary><p>{asset.license.note}</p>
-          {asset.license.licenseUrl && <button onClick={() => run('打开许可…', () => api().openSource(asset.license.licenseUrl!))}>查看许可</button>}
-        </details>}
-        {asset.type === 'audio' && useBgm && <button disabled={!!busy} onClick={() => useBgm(asset)}>用作配乐</button>}
-        {isOnlineSource(asset.license.source) && <OnlineCredits license={asset.license}/>}
-        {asset.additionalLicenses?.map((license, index) => <OnlineCredits key={index} license={license}/>)}
-        {asset.license.sourceUrl && !isOnlineSource(asset.license.source) && <button onClick={() => run('打开来源…', () => api().openSource(asset.license.sourceUrl!))}><ExternalLink size={14} aria-hidden="true"/> 查看来源与作者</button>}
+        <div className="asset-media">
+          <label className="asset-select"><input type="checkbox" disabled={!!busy} checked={selected.includes(asset.id)}
+            onChange={event => selectAssets(event.target.checked ? [...selected, asset.id] : selected.filter(id => id !== asset.id))}/> <span>选择</span></label>
+          <button type="button" className="asset-thumbnail" onClick={() => showPreview(asset.id)} aria-label={`预览 ${asset.name}`}>
+            {asset.thumbnailPath ? <img loading="lazy" src={`voxweave-library://${asset.id}/thumbnail`} alt=""/> : <span className="asset-thumbnail-fallback">{asset.type === 'audio' ? '音频 · 点击试听' : '点击预览'}</span>}
+          </button>
+          <span className="asset-media-badge">{assetTypeLabels[asset.type]}{asset.durationMs ? ` · ${(asset.durationMs / 1000).toFixed(1)}s` : ''}</span>
+        </div>
+        <div className="asset-body">
+          <b title={asset.name}>{asset.name}</b>
+          <small className="asset-meta">
+            {[asset.width ? `${asset.width} × ${asset.height}` : '', isOnlineSource(asset.license.source) ? onlineSourceInfo[asset.license.source].name : asset.license.source === 'openverse' ? `Openverse · ${asset.license.author}` : '用户导入'].filter(Boolean).join(' · ')}
+          </small>
+          <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : undefined}>{tag}</span>)}</div>
+          {asset.license.source === 'openverse' && <details className="music-credits"><summary>许可与署名</summary><p>{asset.license.note}</p>
+            {asset.license.licenseUrl && <button type="button" className="asset-link-btn" onClick={() => run('打开许可…', () => api().openSource(asset.license.licenseUrl!))}>查看许可</button>}
+          </details>}
+          {isOnlineSource(asset.license.source) && <OnlineCredits license={asset.license}/>}
+          {asset.additionalLicenses?.map((license, index) => <OnlineCredits key={index} license={license}/>)}
+          <div className="asset-card-footer">
+            {renderTagEditor(asset, 'card')}
+            {asset.type === 'audio' && useBgm && <button type="button" className="asset-use-bgm" disabled={!!busy} onClick={() => useBgm(asset)}>用作配乐</button>}
+            {asset.license.sourceUrl && !isOnlineSource(asset.license.source) && <button type="button" className="asset-link-btn" onClick={() => run('打开来源…', () => api().openSource(asset.license.sourceUrl!))}><ExternalLink size={13} aria-hidden="true"/> 来源</button>}
+          </div>
+        </div>
       </article>)}</div>
       {!assets.length && <p className="library-empty">{type === 'audio' ? <>还没有匹配的音频。点击「批量导入」添加本地 BGM，或<button onClick={() => setTab('music')}>搜索免费音乐</button>。</> : '还没有匹配的素材。导入本地视频、图片或 BGM，或者切换到在线素材搜索。'}</p>}
     </> : tab === 'online' ? <>
       <OnlineSourceBanner source={result?.source} sources={sources} types={[onlineType]} onSettings={onOnlineSettings}/>
       <form className="library-toolbar" onSubmit={event => { event.preventDefault(); if (!busy && query.trim()) void searchOnline(); }}>
-        <label className="library-search"><Search size={17} aria-hidden="true"/><input aria-label="搜索在线素材" placeholder="如：城市、办公室、海边" maxLength={150}
+        <label className="library-search"><Search size={16} aria-hidden="true"/><input aria-label="搜索在线素材" placeholder="如：城市、办公室、海边" maxLength={150}
           disabled={!!busy} value={query} onChange={event => { setQuery(event.target.value); setResult(undefined); }}/></label>
         <select aria-label="联网素材类型" disabled={!!busy} value={onlineType} onChange={event => { setOnlineType(event.target.value as typeof onlineType); setResult(undefined); }}>
           <option value="video">视频</option><option value="image">图片</option>
@@ -210,14 +220,14 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         <select aria-label="联网素材画幅" disabled={!!busy} value={orientation} onChange={event => { setOrientation(event.target.value as typeof orientation); setResult(undefined); }}>
           <option value="">全部画幅</option><option value="portrait">竖屏</option><option value="landscape">横屏</option><option value="square">方形</option>
         </select>
-        <button type="submit" disabled={!!busy || !query.trim()}>搜索</button>
+        <button className="library-primary-btn" type="submit" disabled={!!busy || !query.trim()}>搜索</button>
         {busy && onlineController.current && <button type="button" onClick={() => onlineController.current?.abort()}>取消</button>}
       </form>
       <details className="online-alternatives">
         <summary>从网页下载后导入</summary>
         <div className="library-toolbar">
           <button disabled={!!busy} onClick={() => run('打开 Pixabay…', () => api().openSource(PIXABAY_VIDEO_PAGE))}>去 Pixabay 找素材 <ExternalLink size={14} aria-hidden="true"/></button>
-          <button disabled={!!busy} onClick={() => void importMedia()}><FolderOpen size={16} aria-hidden="true"/> 导入已下载的素材</button>
+          <button disabled={!!busy} onClick={() => void importMedia()}><FolderOpen size={15} aria-hidden="true"/> 导入已下载的素材</button>
         </div>
       </details>
       {result?.query && result.query !== query && <p className="library-hint">实际搜索词：{result.query}</p>}
@@ -228,24 +238,32 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         <OnlineCredits license={onlinePreview.license}/>
       </div>}
       <div className="asset-grid">{result?.items.map(item => <article className="asset-card" key={item.id}>
-        <button className="asset-thumbnail" aria-label={`预览 ${item.name}`} onClick={() => setOnlinePreviewId(item.id)}>
-          <img loading="lazy" src={item.thumbnailUrl} alt=""/>
-        </button>
-        <b title={item.name}>{item.name}</b><small>{item.width} × {item.height}{item.durationMs ? ` · ${(item.durationMs / 1000).toFixed(1)} 秒` : ''}</small>
-        <OnlineCredits license={item.license}/>
-        <button disabled={!!busy || downloaded.includes(item.id)} onClick={() => runOnline('正在下载素材…', async signal => {
-          const found = await onlineOperation(signal, id => api().downloadOnlineMedia(id, item.id));
-          signal.throwIfAborted();
-          if ('alternatives' in found) {
-            if (found.alternatives.items.length) {
-              setResult(found.alternatives);
-              setOnlinePreviewId(undefined);
-            }
-            setNotice(`${found.alternatives.notice ?? ''}${found.alternatives.items.length ? '。请选择其他素材。' : '。'}`);
-            return;
-          }
-          setDownloaded(ids => [...ids, item.id]); await refresh(); setNotice('已下载到本地素材库');
-        })}>{downloaded.includes(item.id) ? <Check size={16} aria-hidden="true"/> : <Download size={16} aria-hidden="true"/>}{downloaded.includes(item.id) ? '已入库' : '下载入库'}</button>
+        <div className="asset-media">
+          <button type="button" className="asset-thumbnail" aria-label={`预览 ${item.name}`} onClick={() => setOnlinePreviewId(item.id)}>
+            <img loading="lazy" src={item.thumbnailUrl} alt=""/>
+          </button>
+          <span className="asset-media-badge">{item.type === 'video' ? '视频' : '图片'}{item.durationMs ? ` · ${(item.durationMs / 1000).toFixed(1)}s` : ''}</span>
+        </div>
+        <div className="asset-body">
+          <b title={item.name}>{item.name}</b>
+          <small className="asset-meta">{item.width} × {item.height}</small>
+          <OnlineCredits license={item.license}/>
+          <div className="asset-card-footer">
+            <button type="button" className={`asset-download-btn ${downloaded.includes(item.id) ? 'is-downloaded' : ''}`} disabled={!!busy || downloaded.includes(item.id)} onClick={() => runOnline('正在下载素材…', async signal => {
+              const found = await onlineOperation(signal, id => api().downloadOnlineMedia(id, item.id));
+              signal.throwIfAborted();
+              if ('alternatives' in found) {
+                if (found.alternatives.items.length) {
+                  setResult(found.alternatives);
+                  setOnlinePreviewId(undefined);
+                }
+                setNotice(`${found.alternatives.notice ?? ''}${found.alternatives.items.length ? '。请选择其他素材。' : '。'}`);
+                return;
+              }
+              setDownloaded(ids => [...ids, item.id]); await refresh(); setNotice('已下载到本地素材库');
+            })}>{downloaded.includes(item.id) ? <Check size={14} aria-hidden="true"/> : <Download size={14} aria-hidden="true"/>}{downloaded.includes(item.id) ? '已入库' : '下载入库'}</button>
+          </div>
+        </div>
       </article>)}</div>
       {!!result?.items.length && <div className="library-toolbar">
         <button disabled={!!busy || result.page <= 1} onClick={() => searchOnline(result.page - 1)}>上一页</button>

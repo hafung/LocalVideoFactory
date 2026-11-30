@@ -25,7 +25,7 @@ import { AssetImporter, FfmpegThumbnailer } from './library/importer.js';
 import { NoReplacementAssetError, applySceneChoice, replaceSceneAsset } from './library/replace-scene.js';
 import { listSceneCandidates } from './library/scene-candidates.js';
 import { LocalLlamaEmbedder, SemanticReranker } from './library/semantic.js';
-import { selectBroll, splitUnfilledScenes, fillShortLocalVideos } from './library/selector.js';
+import { selectBroll, splitUnfilledScenes, fillShortLocalVideos, fillMatchedLocalImages, selectSemanticBroll } from './library/selector.js';
 import { fillOnlineMedia } from './library/automatic-media.js';
 import { alignNarration, senseVoiceNarrationTranscriber } from './alignment/narration.js';
 import { CLONE_TTS_MODEL, DEFAULT_TTS_MODEL, TTS_SETUP_VERSION, describeTtsModel, narrationModelPath, resetTtsDevelopmentData } from './tts-model.js';
@@ -57,7 +57,7 @@ import { resolveSceneModelPaths } from './composition/scene-model.js';
 import { analyzeSourceContent, matchSourceContent, SOURCE_CONTENT_VERSION, type SourceContentPlan } from './composition/source-content.js';
 import { alignWithSenseVoiceProcess } from './alignment/sensevoice-process.js';
 import { registerTalkingHead } from './talking-head/ipc.js';
-import { streamTalkSource } from './talking-head/source-stream.js';
+import { isStreamableMedia, streamMediaFile } from './media/stream.js';
 import { cachedPublishVideo, publishDestination, suggestPublishCopy, writePublishBundle } from './publishing.js';
 import { PublishCopyRequestSchema, PublishDraftSchema } from '../shared/publishing.js';
 import { LANGUAGES, type AudioFormat, type CompositionProgressEvent, type GenerateCompositionRequest, type SynthesisRequest, type VoiceProfile } from '../shared/types.js';
@@ -640,21 +640,23 @@ if (cliMode) {
       durationMs: prepared.durationMs, width: plan.canvas.width, height: plan.canvas.height } };
   };
 
-  protocol.handle('voxweave-library', request => {
+  protocol.handle('voxweave-library', async request => {
     const url = new URL(request.url);
     const asset = library.byId(url.hostname);
     const file = url.pathname === '/thumbnail' ? asset?.thumbnailPath : url.pathname === '/media' ? asset?.filePath : undefined;
     if (!file) return new Response('素材不存在', { status: 404 });
+    if (url.pathname === '/media' && isStreamableMedia(file)) {
+      try { return await streamMediaFile(file, request); }
+      catch { return new Response('素材不存在', { status: 404 }); }
+    }
     return net.fetch(pathToFileURL(file).href, { headers: request.headers });
   });
 
   protocol.handle('voxweave-preview', async request => {
     try {
       const file = previews.resolve(request.url);
-      // Source audition seeks inside the full recording, including frames beyond Chromium's buffer.
-      const pathname = new URL(request.url).pathname;
-      if (pathname.startsWith('/talk-') && pathname.endsWith('/assets/source.mp4'))
-        return await streamTalkSource(file, request);
+      // Serve all preview video/audio assets with HTTP 206 byte ranges so Chromium can seek and replay reliably.
+      if (isStreamableMedia(file)) return await streamMediaFile(file, request);
       return net.fetch(file.href);
     }
     catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
@@ -1067,8 +1069,16 @@ if (cliMode) {
       }
       await editPlans.save(resolved);
       emit('selecting', 0.78, '正在从本地素材库选择画面…');
-      const selected = fillShortLocalVideos(selectBroll(resolved, library, undefined,
-        { avoidAssetIds: settings.get('recentVisualAssetIds') ?? [], videoOnly: true }), library, { avoidAssetIds: settings.get('recentVisualAssetIds') ?? [] });
+      const recentVisuals = settings.get('recentVisualAssetIds') ?? [];
+      let selected = fillShortLocalVideos(selectBroll(resolved, library, undefined,
+        { avoidAssetIds: recentVisuals, videoOnly: true }), library, { avoidAssetIds: recentVisuals });
+      const semantic = semanticPaths().enginePath ? semanticReranker : undefined;
+      if (semantic && selected.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
+        emit('selecting', 0.785, '正在按语义检索本地视频素材…');
+        selected = await selectSemanticBroll(selected, library, semantic,
+          { avoidAssetIds: recentVisuals, videoOnly: true, signal: controller.signal });
+      }
+      selected = fillMatchedLocalImages(selected, library, { avoidAssetIds: recentVisuals });
       if (selected !== resolved) { resolved = selected; await editPlans.save(resolved); }
       const selectedUrls = () => resolved.scenes.flatMap(scene => {
         const asset = scene.visual.assetId ? library.byId(scene.visual.assetId) : undefined;
@@ -1080,7 +1090,11 @@ if (cliMode) {
           controller.signal, (fraction, message) => emit('selecting', .80 + .04 * fraction, message), selectedUrls(), { types: ['video'] });
         if (onlineSelected !== resolved) { resolved = onlineSelected; await editPlans.save(resolved); }
       }
-      const filled = selectBroll(splitUnfilledScenes(resolved), library, undefined, { avoidAssetIds: settings.get('recentVisualAssetIds') ?? [] });
+      let filled = selectBroll(splitUnfilledScenes(resolved), library, undefined, { avoidAssetIds: recentVisuals });
+      if (semantic && filled.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
+        filled = await selectSemanticBroll(filled, library, semantic,
+          { avoidAssetIds: recentVisuals, signal: controller.signal });
+      }
       if (filled !== resolved) { resolved = filled; await editPlans.save(resolved); }
       if (resolved.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
         const images = await fillOnlineMedia(resolved, online, controller.signal,

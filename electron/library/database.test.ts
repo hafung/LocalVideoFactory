@@ -45,4 +45,26 @@ describe('asset library search', () => {
     expect(database.fullText('forest')).toEqual([]);
     database.close();
   });
+
+  it('matches compound Chinese tags across subword queries, LLM phrases, and v2-to-v3 FTS migrations', () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(asset('fur-clip', {
+      filePath: 'D:\\Users\\admin\\Download\\KF2537\\clip1.mp4',
+      name: 'clip1.mp4',
+      tags: ['kf2537', '视频', '竖屏', '人工皮草'],
+      autoTags: ['kf2537', '视频', '竖屏'],
+      manualTags: ['人工皮草']
+    }));
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '皮草' }))[0]?.asset.id).toBe('fur-clip');
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '人工 制作 成品' }))[0]?.asset.id).toBe('fur-clip');
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '皮草大衣展示' }))[0]?.asset.id).toBe('fur-clip');
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '人工皮草' }))[0]?.asset.id).toBe('fur-clip');
+
+    // Simulate a legacy v2 index without Chinese segmentation, then verify migration rebuilds it.
+    database.sqlite.exec("DELETE FROM asset_fts; INSERT INTO asset_fts(asset_id,name,tags,transcript) VALUES('fur-clip','clip1.mp4','kf2537 视频 竖屏 人工皮草',''); PRAGMA user_version=2;");
+    expect(database.fullText('"皮草"')).toEqual([]);
+    (database as unknown as { migrate(): void }).migrate();
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '皮草' }))[0]?.asset.id).toBe('fur-clip');
+    database.close();
+  });
 });

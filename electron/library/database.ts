@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MediaAssetSchema, type MediaAsset } from '../../shared/library.js';
+import { indexSearchText } from '../composition/segmenter.js';
 
 interface AssetRow {
   id: string; file_path: string; fingerprint: string; type: string; name: string;
@@ -45,7 +46,25 @@ export class LibraryDatabase {
     if (!columns.some(column => column.name === 'metadata_json')) {
       this.sqlite.exec("ALTER TABLE assets ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'; PRAGMA user_version=2;");
     }
-    this.sqlite.exec('PRAGMA user_version=2;');
+    const version = (this.sqlite.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version ?? 0;
+    if (version < 3) {
+      this.sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        this.sqlite.exec('DELETE FROM asset_fts');
+        const rows = this.sqlite.prepare('SELECT id, name, tags_json, transcript FROM assets').all() as Array<{
+          id: string; name: string; tags_json: string; transcript: string;
+        }>;
+        const insert = this.sqlite.prepare('INSERT INTO asset_fts(asset_id,name,tags,transcript) VALUES(?,?,?,?)');
+        for (const row of rows) {
+          const tags = JSON.parse(row.tags_json) as string[];
+          insert.run(row.id, indexSearchText(row.name), indexSearchText(tags.join(' ')), indexSearchText(row.transcript));
+        }
+        this.sqlite.exec('PRAGMA user_version=3; COMMIT;');
+      } catch (error) {
+        this.sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    }
   }
 
   upsert(assetInput: MediaAsset): MediaAsset {
@@ -68,7 +87,7 @@ export class LibraryDatabase {
         JSON.stringify({ autoTags: asset.autoTags, manualTags: asset.manualTags, additionalLicenses: asset.additionalLicenses }), asset.id);
       this.sqlite.prepare('DELETE FROM asset_fts WHERE asset_id=?').run(asset.id);
       this.sqlite.prepare('INSERT INTO asset_fts(asset_id,name,tags,transcript) VALUES(?,?,?,?)')
-        .run(asset.id, asset.name, asset.tags.join(' '), asset.transcript);
+        .run(asset.id, indexSearchText(asset.name), indexSearchText(asset.tags.join(' ')), indexSearchText(asset.transcript));
       this.sqlite.exec('COMMIT');
       return asset;
     } catch (error) {

@@ -39,6 +39,38 @@ export function segmentChinese(text: string): string[] {
   return jieba.cut(text, true).filter(token => token.trim() && !punctuation.test(token));
 }
 
+const searchSplitPattern = /[\s_,，。、;；:：!！?？()（）【】[\]「」"'·\-./\\]+/u;
+const hasCjk = /[\u3400-\u9fff]/u;
+
+/** Tokenize text for FTS5 indexing/querying while preserving original phrases and CJK subwords. */
+export function tokenizeSearchText(text: string): string[] {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized || punctuation.test(normalized) || seen.has(normalized)) return;
+    seen.add(normalized);
+    tokens.push(normalized);
+  };
+  for (const raw of text.split(searchSplitPattern)) {
+    const chunk = raw.trim();
+    if (!chunk || punctuation.test(chunk)) continue;
+    add(chunk);
+    if (hasCjk.test(chunk) && Array.from(chunk).length > 1) {
+      for (const piece of jieba.cutForSearch(chunk, true)) {
+        const cleaned = piece.trim();
+        if (!cleaned || punctuation.test(cleaned)) continue;
+        if (Array.from(cleaned).length > 1) add(cleaned);
+      }
+    }
+  }
+  return tokens;
+}
+
+export function indexSearchText(text: string): string {
+  return tokenizeSearchText(text).join(' ');
+}
+
 export function extractChineseKeywords(text: string, limit = 5): string[] {
   return tfIdf.extractKeywords(jieba, text, limit)
     .map(item => item.keyword.trim())

@@ -724,7 +724,7 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
         useBgm={active && plan && preview && !working ? asset => { setBgmAsset(asset.id); openDialog(); } : undefined}/>
     </Modal>}
 
-    {showSetup && <Modal title="准备配音和字幕" subtitle="基础模型约占 4.8 GB，支持自定义存储盘符、国内镜像与断点续传。" close={closeSetup} className="creation-settings" workspace>
+    {showSetup && <Modal title="准备配音和字幕" subtitle="基础模型约占 4.8 GB，支持自定义存储盘符、国内镜像与断点续传。" close={closeSetup} className="creation-settings setup-modal" workspace>
       <div className="settings-form">
         <ModelProgress status={modelSetup}/>
         {modelStorage && <div className="storage-card">
@@ -761,19 +761,36 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
 
     {settingsOpen && <Modal title="创作设置" subtitle="配音、字幕和智能选段都在本机处理。" close={() => openDialog()} className="creation-settings" workspace>
       <div className="settings-form">
-        <Feature title="自动配音和字幕" description="把文案读成旁白，让字幕跟着声音走。"
-          status={usingExternalTts ? '使用外部 TTS API' : modelsPending ? modelSetupLabel : status.state === 'idle' ? '已就绪' : '待配置'} ready={usingExternalTts || (!modelsPending && status.state === 'idle')}>
-          {modelsPending && !usingExternalTts && <div className="model-actions">
-            <button className="secondary-button" onClick={() => { openDialog(); setSetupRequested(true); }}>{modelSetup.state === 'setup' ? '选择位置并下载' : '查看进度'}</button>
-          </div>}
-        </Feature>
+        <div className="settings-section-title">本地 AI 能力</div>
+        <div className="feature-grid">
+          <Feature title="自动配音和字幕" description="把文案读成旁白，让字幕跟着声音走。"
+            status={usingExternalTts ? '使用外部 TTS API' : modelsPending ? modelSetupLabel : status.state === 'idle' ? '已就绪' : '待配置'} ready={usingExternalTts || (!modelsPending && status.state === 'idle')}>
+            {modelsPending && !usingExternalTts && <div className="model-actions">
+              <button className="secondary-button" onClick={() => { openDialog(); setSetupRequested(true); }}>{modelSetup.state === 'setup' ? '选择位置并下载' : '查看进度'}</button>
+            </div>}
+          </Feature>
+          <Feature title="智能分镜和原片选段" description="根据文案规划画面，有原片时自动找合适的片段。"
+            status={sourceAnalysisReady ? '已启用' : sceneConfigured ? '仅文案分镜' : optionalModels?.scene.installed ? '已关闭' : '可选'} ready={sourceAnalysisReady}>
+            {optionalModelAction('scene', sourceAnalysisReady)}
+          </Feature>
+          <Feature title="按意思找本地素材" description="自动选素材和换画面时，搜「上班路上」也能找到标着「通勤」的片段。"
+            status={semanticConfigured ? '已启用' : optionalModels?.search.installed ? '已关闭' : '可选'} ready={semanticConfigured}>
+            {optionalModelAction('search', semanticConfigured)}
+          </Feature>
+          <Feature title="克隆自己的声音" description="用一段参考录音制作专属旁白音色。"
+            status={optionalModels?.clone.installed ? '已就绪' : '可选'} ready={optionalModels?.clone.installed}>
+            {optionalModelAction('clone', Boolean(optionalModels?.clone.installed))}
+          </Feature>
+        </div>
+
+        <div className="settings-section-title">存储与语音引擎</div>
         {modelStorage && <Feature title="模型存储与国内下载源" description="可自定义非系统盘保存位置、一键迁移已有模型，并切换 HF-Mirror 或魔搭社区加速下载。"
           status={modelStorage.mirror === 'modelscope' ? '魔搭镜像' : modelStorage.mirror === 'hf-mirror' ? 'HF-Mirror' : '官方源'} ready>
           <div className="storage-card">
             <div className="storage-row">
               <div>
                 <b>当前模型目录</b>
-                <small title={modelStorage.root}>{modelStorage.root}</small>
+                <small className="storage-path" title={modelStorage.root}>{modelStorage.root}</small>
                 <small>已占用 {formatStorageSize(modelStorage.usedBytes)}{modelStorage.freeBytes !== undefined ? ` · 当前盘可用 ${formatStorageSize(modelStorage.freeBytes)}` : ''}</small>
               </div>
             </div>
@@ -831,18 +848,8 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
             {extError && <p className="field-error" role="alert">{extError}</p>}
           </div>
         </Feature>
-        <Feature title="智能分镜和原片选段" description="根据文案规划画面，有原片时自动找合适的片段。"
-          status={sourceAnalysisReady ? '已启用' : sceneConfigured ? '仅文案分镜' : optionalModels?.scene.installed ? '已关闭' : '可选'} ready={sourceAnalysisReady}>
-          {optionalModelAction('scene', sourceAnalysisReady)}
-        </Feature>
-        <Feature title="按意思找本地素材" description="换画面时，搜「上班路上」也能找到标着「通勤」的片段。"
-          status={semanticConfigured ? '已启用' : optionalModels?.search.installed ? '已关闭' : '可选'} ready={semanticConfigured}>
-          {optionalModelAction('search', semanticConfigured)}
-        </Feature>
-        <Feature title="克隆自己的声音" description="用一段参考录音制作专属旁白音色。"
-          status={optionalModels?.clone.installed ? '已就绪' : '可选'} ready={optionalModels?.clone.installed}>
-          {optionalModelAction('clone', Boolean(optionalModels?.clone.installed))}
-        </Feature>
+
+        <div className="settings-section-title">在线素材来源</div>
         <Feature title="在线补画面" description="本地素材不足时，按下方顺序搜索符合条件的在线来源。"
           status="支持无 Key 搜索" ready>
           <OnlineSourceSettings/>

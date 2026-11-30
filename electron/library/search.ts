@@ -1,8 +1,45 @@
 import type { MediaAsset, SearchAssetsRequest } from '../../shared/library.js';
 import type { LibraryDatabase } from './database.js';
 import { expandKeywords } from '../../shared/keywords.js';
+import { tokenizeSearchText } from '../composition/segmenter.js';
 
 export interface RankedAsset { asset: MediaAsset; score: number; reasons: string[] }
+
+export interface SearchAssetsOptions {
+  sceneText?: string;
+  storyText?: string;
+}
+
+const ignoredDirectTags = new Set([
+  '视频', '图片', '音频', '横屏', '竖屏', '方形', '高清',
+  '你好', '您好', '大家好', '嗨', '欢迎', '谢谢', '感谢', '再见', '好的', '是的', '我们', '你们', '他们', '今天', '现在'
+]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function matchesDirectTag(haystack: string, tag: string): boolean {
+  if (!haystack) return false;
+  if (/[\u3400-\u9fff]/u.test(tag)) return haystack.includes(tag);
+  return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(tag)}(?:$|[^a-z0-9])`, 'u').test(haystack);
+}
+
+function meaningfulManualTags(asset: MediaAsset): string[] {
+  return asset.manualTags
+    .map(tag => tag.trim().toLowerCase())
+    .filter(tag => Array.from(tag).length >= 2 && !ignoredDirectTags.has(tag));
+}
+
+function manualTagMatch(asset: MediaAsset, queryNorm: string, sceneNorm: string, storyNorm: string, queryTerms: Set<string>): { bonus: number; reason?: string } {
+  const tags = meaningfulManualTags(asset);
+  if (!tags.length) return { bonus: 0 };
+  if (sceneNorm && tags.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 8, reason: '分镜人工标签匹配' };
+  if (queryNorm && tags.some(tag => matchesDirectTag(queryNorm, tag))) return { bonus: 6, reason: '人工标签匹配' };
+  if (storyNorm && tags.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 4, reason: '主题人工标签匹配' };
+  if (tags.some(tag => queryTerms.has(tag))) return { bonus: 3, reason: '人工标签匹配' };
+  return { bonus: 0 };
+}
 
 function orientationOf(asset: MediaAsset): SearchAssetsRequest['orientation'] | undefined {
   if (!asset.width || !asset.height) return undefined;
@@ -12,9 +49,10 @@ function orientationOf(asset: MediaAsset): SearchAssetsRequest['orientation'] | 
   return 'square';
 }
 
-function scoreAsset(asset: MediaAsset, request: SearchAssetsRequest, fullTextScore: number): RankedAsset {
-  let score = fullTextScore;
+function scoreAsset(asset: MediaAsset, request: SearchAssetsRequest, fullTextScore: number, directBonus = 0, directReason?: string): RankedAsset {
+  let score = fullTextScore + directBonus;
   const reasons: string[] = [];
+  if (directReason) reasons.push(directReason);
   if (request.orientation && orientationOf(asset) === request.orientation) { score += 3; reasons.push('画幅匹配'); }
   else if (request.orientation && orientationOf(asset)) { score -= 1.5; reasons.push('需要裁切'); }
   if (asset.width && asset.height && Math.max(asset.width, asset.height) >= 1080) { score += 1; reasons.push('高清素材'); }
@@ -25,15 +63,37 @@ function scoreAsset(asset: MediaAsset, request: SearchAssetsRequest, fullTextSco
   return { asset, score, reasons };
 }
 
-export function searchAssets(database: LibraryDatabase, request: SearchAssetsRequest): RankedAsset[] {
-  const expression = expandKeywords(request.query).map(term => term.replace(/["'*():]/gu, ' ').trim()).filter(Boolean).map(term => `"${term}"`).join(' OR ');
+export function searchAssets(database: LibraryDatabase, request: SearchAssetsRequest, options: SearchAssetsOptions = {}): RankedAsset[] {
+  const segmented = tokenizeSearchText(request.query);
+  const terms = [...new Set([...expandKeywords(request.query), ...segmented, ...expandKeywords(segmented.join(' '))])];
+  const cleanedTerms = terms.map(term => term.replace(/["'*():]/gu, ' ').trim()).filter(Boolean);
+  const expression = cleanedTerms.map(term => `"${term}"`).join(' OR ');
+  const queryNorm = request.query.trim().toLowerCase();
+  const sceneNorm = options.sceneText?.trim().toLowerCase() ?? '';
+  const storyNorm = options.storyText?.trim().toLowerCase() ?? '';
+  const queryTermSet = new Set(cleanedTerms.map(term => term.toLowerCase()));
+
   const fullText = expression
     ? database.fullText(expression, request.limit * 4)
     : database.list(request.limit * 4).map(asset => ({ asset, bm25: 0 }));
-  return fullText
+
+  const merged = new Map<string, { asset: MediaAsset; bm25: number }>(fullText.map(item => [item.asset.id, item]));
+  if (expression && (queryNorm || sceneNorm || storyNorm)) {
+    for (const asset of database.list(10000)) {
+      if (merged.has(asset.id) || !asset.manualTags.length) continue;
+      if (manualTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet).bonus > 0) {
+        merged.set(asset.id, { asset, bm25: 0 });
+      }
+    }
+  }
+
+  return [...merged.values()]
     .filter(({ asset }) => request.types.includes(asset.type))
     .filter(({ asset }) => !asset.durationMs || asset.durationMs >= request.minDurationMs || asset.type === 'image')
-    .map(({ asset, bm25 }) => scoreAsset(asset, request, bm25 === 0 ? 0 : Math.min(8, Math.max(0, -bm25))))
+    .map(({ asset, bm25 }) => {
+      const direct = manualTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet);
+      return scoreAsset(asset, request, bm25 === 0 ? 0 : Math.min(8, Math.max(0, -bm25)), direct.bonus, direct.reason);
+    })
     .sort((left, right) => right.score - left.score || left.asset.id.localeCompare(right.asset.id))
     .slice(0, request.limit);
 }

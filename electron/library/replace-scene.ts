@@ -5,7 +5,7 @@ import type { SceneChoice } from '../../shared/scene-candidates.js';
 import path from 'node:path';
 import { searchAssets } from './search.js';
 import { sceneRange } from './scene-range.js';
-import { isOriginalSourceAsset } from './scene-candidates.js';
+import { isOriginalSourceAsset, sceneSearchContext } from './scene-candidates.js';
 
 export class NoReplacementAssetError extends Error {
   constructor(message: string) { super(message); this.name = 'NoReplacementAssetError'; }
@@ -72,7 +72,7 @@ export function replaceSceneAsset(plan: EditPlan, sceneId: string, database: Lib
     query: keywords, orientation: scene.visual.intent.orientation,
     types, avoidAssetIds: [...avoided],
     minDurationMs: scene.endMs - scene.startMs, limit: 20
-  })).filter(candidate => !candidate.reasons.includes('重复惩罚') && !isOriginalSourceAsset(plan, candidate.asset) && candidate.asset.license.status !== 'unknown');
+  }), sceneSearchContext(plan, scene)).filter(candidate => !candidate.reasons.includes('重复惩罚') && !isOriginalSourceAsset(plan, candidate.asset) && candidate.asset.license.status !== 'unknown');
   const selected = candidates[0]?.asset;
   if (!selected) {
     const media = database.list(10000).filter(asset => asset.type !== 'audio' && types.includes(asset.type) && !isOriginalSourceAsset(plan, asset));
