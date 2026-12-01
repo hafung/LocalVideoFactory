@@ -12,5 +12,3 @@
 示例城市航拍画面来自 [Pexels 图片 1642125](https://www.pexels.com/photo/1642125/)，遵循 [Pexels License](https://www.pexels.com/license/)，为演示制成视频片段。截图不包含原图的单独再发行文件。
 
 音乐搜索通过 Openverse 进行，音乐以结果中的作者、来源和许可为准；截图中的来源链接可在应用内查看。示例使用 CC0 音乐，应用会将曲目作者、来源 URL、许可 URL 和署名文本写入本地素材记录。
-
-截图来自更名前的 Windows 版本，当前应用名称为帧舟 FrameSkiff。
