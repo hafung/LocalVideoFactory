@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { access, mkdir, rm } from 'node:fs/promises';
+import { access, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ImportAssetRequestSchema, MediaAssetSchema, type ImportAssetRequest, type MediaAsset } from '../../shared/library.js';
+import { expandKeywords } from '../../shared/keywords.js';
+import { ImportAssetRequestSchema, MediaAssetSchema, type FolderImportReport, type ImportAssetRequest, type MediaAsset } from '../../shared/library.js';
 import type { MediaProbe } from '../media/probe.js';
 import type { LibraryDatabase } from './database.js';
-import { automaticTags } from './tags.js';
+import { automaticTags, cleanAutomaticTags } from './tags.js';
 
 const execFileAsync = promisify(execFile);
 const extensions = {
@@ -15,6 +16,53 @@ const extensions = {
   image: new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif']),
   audio: new Set(['.wav', '.flac', '.mp3', '.ogg', '.opus', '.m4a', '.aac'])
 };
+
+export function isSupportedMediaFile(file: string, allowedTypes?: MediaAsset['type'][]): boolean {
+  const extension = path.extname(file).toLowerCase();
+  const types = allowedTypes?.length ? allowedTypes : (['video', 'image', 'audio'] as const);
+  return types.some(type => extensions[type].has(extension));
+}
+
+export async function scanMediaFolder(folderPath: string, options: {
+  maxDepth?: number; maxFiles?: number; types?: MediaAsset['type'][];
+} = {}): Promise<{ files: string[]; skippedCount: number; truncated: boolean }> {
+  const maxDepth = options.maxDepth ?? 6;
+  const maxFiles = options.maxFiles ?? 1000;
+  const root = path.resolve(folderPath);
+  const info = await stat(root);
+  if (!info.isDirectory()) throw new Error('请选择有效的素材文件夹');
+
+  const files: string[] = [];
+  let skippedCount = 0;
+  let truncated = false;
+
+  async function walk(directory: string, depth: number): Promise<void> {
+    if (truncated) return;
+    const entries = await readdir(directory, { withFileTypes: true });
+    entries.sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+      const fullPath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < maxDepth) await walk(fullPath, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!isSupportedMediaFile(fullPath, options.types)) {
+        skippedCount++;
+        continue;
+      }
+      if (files.length >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      files.push(fullPath);
+    }
+  }
+
+  await walk(root, 0);
+  return { files, skippedCount, truncated };
+}
 
 async function fingerprint(file: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256');
@@ -95,5 +143,62 @@ export class AssetImporter {
     } finally {
       if (!saved && thumbnailPath) await rm(thumbnailPath, { force: true }).catch(() => undefined);
     }
+  }
+
+  async importFolder(folderPath: string, options: {
+    groupId?: string; types?: MediaAsset['type'][]; maxDepth?: number; maxFiles?: number;
+  } = {}): Promise<FolderImportReport> {
+    const resolvedDir = path.resolve(folderPath);
+    const scanned = await scanMediaFolder(resolvedDir, {
+      maxDepth: options.maxDepth, maxFiles: options.maxFiles, types: options.types
+    });
+    if (!scanned.files.length && !options.groupId) {
+      throw new Error('所选文件夹中没有可导入的视频、图片或音频文件');
+    }
+    const existingGroup = options.groupId ? this.database.groupById(options.groupId) : undefined;
+    if (options.groupId && !existingGroup) throw new Error('素材组不存在');
+    const folderName = path.basename(resolvedDir) || '未命名素材组';
+    const group = existingGroup ?? this.database.createOrGetGroup({ name: folderName, sourceDir: resolvedDir });
+    const folderTags = cleanAutomaticTags(expandKeywords(group.name));
+    const knownIds = new Set(this.database.list(100000).map(asset => asset.id));
+    const assets: MediaAsset[] = [];
+    const errors: Array<{ name: string; message: string }> = [];
+    let addedCount = 0;
+    let existingCount = 0;
+
+    for (const filePath of scanned.files) {
+      try {
+        let asset = await this.import(ImportAssetRequestSchema.parse({ filePath }));
+        const isNew = !knownIds.has(asset.id);
+        if (isNew) {
+          knownIds.add(asset.id);
+          addedCount++;
+          if (folderTags.length && folderTags.some(tag => !asset.autoTags.includes(tag))) {
+            const autoTags = [...new Set([...asset.autoTags, ...folderTags])].slice(0, 100);
+            asset = this.database.upsert({
+              ...asset,
+              autoTags,
+              tags: [...new Set([...autoTags, ...asset.manualTags])]
+            });
+          }
+        } else {
+          existingCount++;
+        }
+        assets.push(asset);
+      } catch (error) {
+        errors.push({ name: path.basename(filePath), message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+
+    const updatedGroup = this.database.addAssetsToGroup(group.id, assets.map(asset => asset.id));
+    return {
+      group: updatedGroup,
+      assets: assets.map(asset => this.database.byId(asset.id) ?? asset),
+      addedCount,
+      existingCount,
+      skippedCount: scanned.skippedCount,
+      truncated: scanned.truncated,
+      errors
+    };
   }
 }

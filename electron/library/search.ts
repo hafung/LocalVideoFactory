@@ -72,14 +72,26 @@ export function searchAssets(database: LibraryDatabase, request: SearchAssetsReq
   const sceneNorm = options.sceneText?.trim().toLowerCase() ?? '';
   const storyNorm = options.storyText?.trim().toLowerCase() ?? '';
   const queryTermSet = new Set(cleanedTerms.map(term => term.toLowerCase()));
+  const groupIds = request.groupId ? database.groupAssetIds(request.groupId) : undefined;
+  if (groupIds && groupIds.size === 0) return [];
+  const matchesGroup = (asset: MediaAsset) =>
+    (groupIds ? groupIds.has(asset.id) : true) &&
+    (request.ungrouped ? !(asset.groupIds?.length) : true);
+
+  const listAll = (limit: number) => request.groupId
+    ? database.listByGroup(request.groupId, limit)
+    : request.ungrouped
+      ? database.listUngrouped(limit)
+      : database.list(limit);
 
   const fullText = expression
-    ? database.fullText(expression, request.limit * 4)
-    : database.list(request.limit * 4).map(asset => ({ asset, bm25: 0 }));
+    ? database.fullText(expression, request.groupId || request.ungrouped ? Math.max(request.limit * 4, 1000) : request.limit * 4)
+        .filter(({ asset }) => matchesGroup(asset))
+    : listAll(request.limit * 4).map(asset => ({ asset, bm25: 0 }));
 
   const merged = new Map<string, { asset: MediaAsset; bm25: number }>(fullText.map(item => [item.asset.id, item]));
   if (expression && (queryNorm || sceneNorm || storyNorm)) {
-    for (const asset of database.list(10000)) {
+    for (const asset of listAll(10000)) {
       if (merged.has(asset.id) || !asset.manualTags.length) continue;
       if (manualTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet).bonus > 0) {
         merged.set(asset.id, { asset, bm25: 0 });
@@ -88,6 +100,7 @@ export function searchAssets(database: LibraryDatabase, request: SearchAssetsReq
   }
 
   return [...merged.values()]
+    .filter(({ asset }) => matchesGroup(asset))
     .filter(({ asset }) => request.types.includes(asset.type))
     .filter(({ asset }) => !asset.durationMs || asset.durationMs >= request.minDurationMs || asset.type === 'image')
     .map(({ asset, bm25 }) => {

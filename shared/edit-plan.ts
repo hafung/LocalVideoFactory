@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { estimateDuration } from './markup.js';
 import { planSpeech } from './prosody.js';
+import { AssetGroupModeSchema, MediaSourcePolicySchema } from './library.js';
 
 export const EDIT_PLAN_SCHEMA_VERSION = 1 as const;
 
@@ -156,7 +157,10 @@ export const EditPlanSchema = z.object({
     script: z.string().trim().min(1).max(8000),
     sourceVideoPath: nonEmptyPath.optional(),
     visualBrief: z.string().trim().max(300).optional(),
-    storyKeywords: z.array(z.string().trim().min(1)).max(12).default([])
+    storyKeywords: z.array(z.string().trim().min(1)).max(12).default([]),
+    mediaSourcePolicy: MediaSourcePolicySchema.optional(),
+    assetGroupId: z.string().min(1).optional(),
+    assetGroupMode: AssetGroupModeSchema.optional()
   }).strict(),
   canvas: CanvasSchema,
   template: z.object({
@@ -257,6 +261,9 @@ export const DraftPlanRequestSchema = z.object({
   voiceId: z.string().min(1),
   sourceVideoPath: nonEmptyPath.optional(),
   visualBrief: z.string().trim().max(300).optional(),
+  mediaSourcePolicy: MediaSourcePolicySchema.optional(),
+  assetGroupId: z.string().min(1).optional(),
+  assetGroupMode: AssetGroupModeSchema.optional(),
   aspectRatio: z.enum(['9:16', '16:9', '1:1']).optional(),
   templateId: z.string().min(1).optional(),
   captionStyle: z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']).optional(),
@@ -344,7 +351,10 @@ export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
     updatedAt: timestamp,
     status: 'draft',
     input: { script, sourceVideoPath: input.sourceVideoPath, visualBrief: input.visualBrief,
-      storyKeywords: input.storyKeywords?.slice(0, 12) ?? [] },
+      storyKeywords: input.storyKeywords?.slice(0, 12) ?? [],
+      mediaSourcePolicy: input.mediaSourcePolicy,
+      assetGroupId: input.assetGroupId,
+      assetGroupMode: input.assetGroupId ? (input.assetGroupMode ?? 'prefer') : undefined },
     canvas: { ...CANVASES[aspectRatio], fps: 30, background: '#0c0d10' },
     template: {
       id: input.templateId ?? 'voxweave-auto-v1',

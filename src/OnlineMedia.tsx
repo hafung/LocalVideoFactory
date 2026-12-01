@@ -84,22 +84,34 @@ function SourceSettingsRow({ status, onChange }: { status: OnlineSourceStatus; o
     wikimedia: '视频和图片 · 主动搜索 · CC0 或明确标为公有领域的素材可自动补画面'
   }[source];
 
-  async function save(value?: string, nextTier?: CoverrTier) {
-    if (source === 'wikimedia') return;
+  async function save(value?: string, nextTier?: CoverrTier, automatic?: boolean) {
     setBusy(true);
     setError('');
     try {
-      onChange(await desktop().configureOnlineSource({ source, key: value, tier: nextTier }));
-      setKey('');
+      if (source === 'wikimedia') {
+        onChange(await desktop().configureOnlineSource({ source, automatic }));
+      } else {
+        onChange(await desktop().configureOnlineSource({ source, key: value, tier: nextTier }));
+        setKey('');
+      }
     } catch (error) { setError(error instanceof Error ? error.message : '无法保存在线来源设置'); }
     finally { setBusy(false); }
   }
 
   return <div className="online-source-setting">
-    <div><strong>{info.name}</strong><span>{source === 'wikimedia' && status.state === 'ready' ? '可用 · 无需 Key' : states[status.state]}
+    <div><strong>{info.name}</strong><span>{source === 'wikimedia' && status.state === 'ready'
+      ? (status.automatic ? '可用 · 无需 Key' : '仅手动搜索')
+      : states[status.state]}
       {status.retryAt ? ` · ${new Date(status.retryAt).toLocaleTimeString()} 后重试` : ''}</span></div>
     <p>{description}</p>
-    {source !== 'wikimedia' && <form onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key); }}>
+    {source === 'wikimedia' ? <>
+      <p className="online-source-tip">默认关闭自动补画面（手动搜索仍可用）。国内需为 wikimedia.org（含 upload / thumb 域名）开启系统代理后再勾选启用。</p>
+      <label className="inline-toggle online-source-toggle">
+        <input type="checkbox" checked={status.automatic} disabled={busy}
+          onChange={event => void save(undefined, undefined, event.target.checked)}/>
+        <span>允许 Wikimedia 自动补画面</span>
+      </label>
+    </> : <form onSubmit={event => { event.preventDefault(); if (key.trim()) void save(key); }}>
       <input type="password" aria-label={`${info.name} API Key`} placeholder="API Key" autoComplete="off" maxLength={300} disabled={busy}
         value={key} onChange={event => setKey(event.target.value)}/>
       <button type="submit" className="secondary-button" disabled={busy || !key.trim()}>保存</button>

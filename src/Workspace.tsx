@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Library, Settings2 } from 'lucide-react';
 import { App, type WorkspaceDialog } from './App';
 import { TalkingHead } from './TalkingHead';
-import type { MediaAsset } from '../shared/library';
+import type { AssetGroup, MediaAsset } from '../shared/library';
 import appIcon from '../build/icon.svg';
 import './talking-head.css';
 
@@ -14,9 +14,14 @@ export function Workspace() {
   const [visitedTalk, setVisitedTalk] = useState(mode === 'talking-head');
   const [dialog, setDialog] = useState<WorkspaceDialog>();
   const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [assetGroups, setAssetGroups] = useState<AssetGroup[]>([]);
   const refreshAssets = useCallback(async () => {
-    const items = await window.voxweave?.listAssets();
+    const [items, groups] = await Promise.all([
+      window.voxweave?.listAssets?.(),
+      window.voxweave?.listAssetGroups?.()
+    ]);
     if (items) setAssets(items);
+    if (groups) setAssetGroups(groups);
   }, []);
   useEffect(() => { void refreshAssets().catch(() => undefined); }, [refreshAssets]);
   const scriptPane = useRef<HTMLDivElement>(null), talkPane = useRef<HTMLDivElement>(null);
@@ -41,7 +46,7 @@ export function Workspace() {
       </div>
     </header>
     <div ref={scriptPane} className="workflow-pane" hidden={mode !== 'script'}>
-      <App active={mode === 'script'} dialog={dialog} openDialog={setDialog} assets={assets} refreshAssets={refreshAssets}/>
+      <App active={mode === 'script'} dialog={dialog} openDialog={setDialog} assets={assets} assetGroups={assetGroups} refreshAssets={refreshAssets}/>
     </div>
     <div ref={talkPane} className="workflow-pane" hidden={mode !== 'talking-head'}>
       {visitedTalk && <TalkingHead active={mode === 'talking-head'} assets={assets} dialogOpen={Boolean(dialog)} openLibrary={() => setDialog('library')}/>}

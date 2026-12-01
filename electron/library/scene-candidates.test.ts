@@ -86,3 +86,32 @@ it('offers only unused original-video time ranges when replacing a source segmen
   expect(changed.scenes[1].visual.sourceInMs).toBe(4000);
   database.close();
 });
+
+it('prioritizes assets belonging to the active project asset group in scene candidates', async () => {
+  const database = new LibraryDatabase(':memory:');
+  database.upsert({
+    id: 'other-city', filePath: '/media/other-city.mp4', fingerprint: 'e'.repeat(64), type: 'video',
+    name: '城市夜景.mp4', durationMs: 5000, width: 1080, height: 1920, fps: 30, hasAudio: false,
+    tags: ['城市', '夜景'], autoTags: ['城市', '夜景'], manualTags: [], transcript: '',
+    license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-12-01T00:00:00.000Z'
+  });
+  database.upsert({
+    id: 'group-clip', filePath: '/media/IMG_001.mp4', fingerprint: 'f'.repeat(64), type: 'video',
+    name: 'IMG_001.mp4', durationMs: 5000, width: 1080, height: 1920, fps: 30, hasAudio: false,
+    tags: ['视频', '竖屏'], autoTags: ['视频', '竖屏'], manualTags: [], transcript: '',
+    license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-12-01T00:00:00.000Z'
+  });
+  const group = database.createOrGetGroup({ name: '实拍素材' });
+  database.addAssetsToGroup(group.id, ['group-clip']);
+
+  const draft = createDraftEditPlan({
+    id: 'group-candidates', script: '城市夜景。', voiceId: 'vivian',
+    assetGroupId: group.id, assetGroupMode: 'prefer', keywords: () => ['城市']
+  });
+  const plan = resolveEditPlan(draft, { narration: { audioPath: '/narration.wav', durationMs: 2000,
+    segments: [{ id: 'scene-001', text: '城市夜景。', startMs: 0, endMs: 2000 }] } });
+  const result = await listSceneCandidates(plan, plan.scenes[0].id, database);
+  expect(result.candidates[0].asset.id).toBe('group-clip');
+  expect(result.candidates[0].reasons).toContain('来自当前素材组');
+  database.close();
+});

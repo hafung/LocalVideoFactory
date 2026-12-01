@@ -133,9 +133,15 @@ export interface VoxWeaveApi {
     | { status: 'unavailable'; message: string }
   >;
   importAssets(type?: MediaAsset['type']): Promise<ImportReport>;
+  importAssetFolder(options?: { groupId?: string }): Promise<FolderImportReport | null>;
   importAsset(filePath: string): Promise<MediaAsset>;
   listAssets(): Promise<MediaAsset[]>;
-  searchAssets(query: string, type?: MediaAsset['type']): Promise<MediaAsset[]>;
+  listAssetGroups(): Promise<AssetGroup[]>;
+  createAssetGroup(input: CreateAssetGroupRequest): Promise<AssetGroup>;
+  renameAssetGroup(input: RenameAssetGroupRequest): Promise<AssetGroup>;
+  deleteAssetGroup(id: string): Promise<void>;
+  updateAssetGroupMembers(input: UpdateAssetGroupMembersRequest): Promise<AssetGroup>;
+  searchAssets(query: string, type?: MediaAsset['type'], filter?: AssetSearchFilter): Promise<MediaAsset[]>;
   updateAssetTags(ids: string[], tags: string[], mode: 'replace' | 'append'): Promise<void>;
   autoTagAssets(ids: string[]): Promise<void>;
   removeAssets(ids: string[]): Promise<void>;
@@ -161,7 +167,11 @@ export interface VoxWeaveApi {
   onCompositionProgress(listener: (event: CompositionProgressEvent) => void): () => void;
 }
 import type { DraftPlanRequest, EditPlan } from './edit-plan.js';
-import type { MediaAsset, ImportReport, ConfigureOnlineSource, OnlineSourceStatus, OnlineSearchRequest, OnlineSearchResult, OnlineDownloadResult } from './library.js';
+import type {
+  AssetGroup, AssetSearchFilter, ConfigureOnlineSource, CreateAssetGroupRequest, FolderImportReport,
+  ImportReport, MediaAsset, OnlineDownloadResult, OnlineSearchRequest, OnlineSearchResult, OnlineSourceStatus,
+  RenameAssetGroupRequest, UpdateAssetGroupMembersRequest
+} from './library.js';
 import type { SceneCandidateResult, SceneChoice } from './scene-candidates.js';
 export interface ExportProgress {
   jobId: string; progress: number; phase: 'preparing' | 'capturing' | 'encoding' | 'complete' | 'error' | 'cancelled';

@@ -67,4 +67,44 @@ describe('asset library search', () => {
     expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '皮草' }))[0]?.asset.id).toBe('fur-clip');
     database.close();
   });
+
+  it('manages asset groups, hydrates groupIds, filters search by group or ungrouped, and deletes groups non-destructively', () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(asset('asset-a', { tags: ['产品', '咖啡'] }));
+    database.upsert(asset('asset-b', { tags: ['产品', '夜景'] }));
+    database.upsert(asset('asset-c', { fingerprint: 'c'.repeat(64), type: 'audio', name: 'bgm.mp3', width: undefined, height: undefined, tags: ['音频'] }));
+
+    const group = database.createOrGetGroup({ name: '咖啡实拍', sourceDir: '/footage/coffee' });
+    expect(database.createOrGetGroup({ name: '咖啡实拍', sourceDir: '/footage/coffee' }).id).toBe(group.id);
+    const sameNameDifferentDir = database.createOrGetGroup({ name: '咖啡实拍', sourceDir: '/other/coffee' });
+    expect(sameNameDifferentDir.name).toBe('咖啡实拍 (2)');
+
+    const updated = database.addAssetsToGroup(group.id, ['asset-a', 'asset-c']);
+    expect(updated.assetCount).toBe(2);
+    expect(updated.visualCount).toBe(1);
+    expect(database.byId('asset-a')?.groupIds).toEqual([group.id]);
+    expect(database.byId('asset-b')?.groupIds).toBeUndefined();
+
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '产品', groupId: group.id })).map(item => item.asset.id)).toEqual(['asset-a']);
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '产品', ungrouped: true })).map(item => item.asset.id)).toEqual(['asset-b']);
+    expect(searchAssets(database, SearchAssetsRequestSchema.parse({ query: '', groupId: group.id, types: ['video', 'image', 'audio'] })).map(item => item.asset.id).sort()).toEqual(['asset-a', 'asset-c']);
+
+    const renamed = database.renameGroup(group.id, '2026冬季咖啡');
+    expect(renamed.name).toBe('2026冬季咖啡');
+
+    database.removeAssetsFromGroup(group.id, ['asset-c']);
+    expect(database.groupById(group.id)?.assetCount).toBe(1);
+
+    // Deleting a group must preserve the underlying assets.
+    database.deleteGroup(group.id);
+    expect(database.groupById(group.id)).toBeUndefined();
+    expect(database.byId('asset-a')?.id).toBe('asset-a');
+    expect(database.byId('asset-a')?.groupIds).toBeUndefined();
+
+    // Deleting an asset cascades out of group membership cleanly.
+    database.addAssetsToGroup(sameNameDifferentDir.id, ['asset-b']);
+    database.remove('asset-b');
+    expect(database.groupById(sameNameDifferentDir.id)?.assetCount).toBe(0);
+    database.close();
+  });
 });

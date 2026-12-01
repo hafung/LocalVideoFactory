@@ -1,11 +1,14 @@
 import { EditPlanSchema, type EditPlan, type Scene } from '../../shared/edit-plan.js';
-import { SearchAssetsRequestSchema } from '../../shared/library.js';
+import { SearchAssetsRequestSchema, type AssetGroupMode, type MediaSourcePolicy } from '../../shared/library.js';
+import { fillOnlineMedia, type AutomaticMediaProvider } from './automatic-media.js';
 import type { LibraryDatabase } from './database.js';
 import { searchAssets } from './search.js';
 import { isOriginalSourceAsset, sceneSearchContext, sceneSearchIntent, semanticSceneQuery } from './scene-candidates.js';
 import type { SemanticReranker } from './semantic.js';
 
-export function selectBroll(plan: EditPlan, database: LibraryDatabase, now = new Date(), options: { avoidAssetIds?: string[]; videoOnly?: boolean } = {}): EditPlan {
+export function selectBroll(plan: EditPlan, database: LibraryDatabase, now = new Date(), options: {
+  avoidAssetIds?: string[]; videoOnly?: boolean; groupId?: string; allowUnmatched?: boolean;
+} = {}): EditPlan {
   if (plan.status !== 'resolved') throw new Error('只有 resolved EditPlan 可以选择素材');
   const used = new Map<string, Array<{ start: number; end: number }>>();
   const remember = (id: string, start: number, end: number) => used.set(id, [...(used.get(id) ?? []), { start, end }]);
@@ -48,10 +51,12 @@ export function selectBroll(plan: EditPlan, database: LibraryDatabase, now = new
       const types = preferred.filter(type => type !== 'image' || duration <= 2000);
       if (!types.length) continue;
       const candidates = searchAssets(database, SearchAssetsRequestSchema.parse({
-        query: sceneSearchIntent(plan, scene).query, orientation: scene.visual.intent.orientation,
+        query: options.allowUnmatched ? '' : sceneSearchIntent(plan, scene).query,
+        orientation: scene.visual.intent.orientation,
         types, avoidAssetIds: scene.visual.intent.avoidAssetIds,
+        groupId: options.groupId,
         minDurationMs: duration, limit: 100
-      }), sceneSearchContext(plan, scenes.slice(index, end + 1))).sort((left, right) => Number(left.asset.type === 'image') - Number(right.asset.type === 'image') ||
+      }), options.allowUnmatched ? {} : sceneSearchContext(plan, scenes.slice(index, end + 1))).sort((left, right) => Number(left.asset.type === 'image') - Number(right.asset.type === 'image') ||
         (right.score - (options.avoidAssetIds?.includes(right.asset.id) ? 1.5 : 0) - (used.has(right.asset.id) ? 3 : 0)) -
         (left.score - (options.avoidAssetIds?.includes(left.asset.id) ? 1.5 : 0) - (used.has(left.asset.id) ? 3 : 0)))
         .filter(candidate => !isOriginalSourceAsset(plan, candidate.asset) && candidate.asset.license.status !== 'unknown' &&
@@ -103,7 +108,9 @@ export function splitUnfilledScenes(plan: EditPlan): EditPlan {
 }
 
 /** Use shorter local video takes before online fallback can fill a gap with still images. */
-export function fillShortLocalVideos(plan: EditPlan, database: LibraryDatabase, options: { avoidAssetIds?: string[] } = {}): EditPlan {
+export function fillShortLocalVideos(plan: EditPlan, database: LibraryDatabase, options: {
+  avoidAssetIds?: string[]; groupId?: string; allowUnmatched?: boolean;
+} = {}): EditPlan {
   const used = new Map<string, Array<{ start: number; end: number }>>();
   const remember = (id: string, start: number, end: number) => used.set(id, [...(used.get(id) ?? []), { start, end }]);
   for (const scene of plan.scenes) if (scene.visual.assetId && scene.visual.type !== 'kinetic-text') {
@@ -113,9 +120,11 @@ export function fillShortLocalVideos(plan: EditPlan, database: LibraryDatabase, 
   const scenes: Scene[] = []; let changed = false;
   for (const scene of plan.scenes) {
     if (scene.visual.type !== 'kinetic-text') { scenes.push(scene); continue; }
-    const candidates = searchAssets(database, SearchAssetsRequestSchema.parse({ query: sceneSearchIntent(plan, scene).query,
+    const candidates = searchAssets(database, SearchAssetsRequestSchema.parse({
+      query: options.allowUnmatched ? '' : sceneSearchIntent(plan, scene).query,
       orientation: scene.visual.intent.orientation, types: ['video'], avoidAssetIds: scene.visual.intent.avoidAssetIds,
-      minDurationMs: 500, limit: 100 }), sceneSearchContext(plan, scene))
+      groupId: options.groupId, minDurationMs: 500, limit: 100
+    }), options.allowUnmatched ? {} : sceneSearchContext(plan, scene))
       .filter(({ asset }) => asset.durationMs && asset.license.status !== 'unknown' && !isOriginalSourceAsset(plan, asset));
     let cursor = scene.startMs; let piece = 0;
     while (cursor < scene.endMs) {
@@ -143,7 +152,9 @@ export function fillShortLocalVideos(plan: EditPlan, database: LibraryDatabase, 
 }
 
 /** Use explicitly matched local images (held <= 2s each) before online stock can preempt them. */
-export function fillMatchedLocalImages(plan: EditPlan, database: LibraryDatabase, options: { avoidAssetIds?: string[]; now?: Date } = {}): EditPlan {
+export function fillMatchedLocalImages(plan: EditPlan, database: LibraryDatabase, options: {
+  avoidAssetIds?: string[]; groupId?: string; now?: Date;
+} = {}): EditPlan {
   if (plan.status !== 'resolved') throw new Error('只有 resolved EditPlan 可以选择素材');
   const used = new Set<string>();
   for (const scene of plan.scenes) if (scene.visual.type === 'image' && scene.visual.assetId) used.add(scene.visual.assetId);
@@ -157,7 +168,7 @@ export function fillMatchedLocalImages(plan: EditPlan, database: LibraryDatabase
     const intent = sceneSearchIntent(plan, scene);
     const candidates = searchAssets(database, SearchAssetsRequestSchema.parse({
       query: intent.query, orientation: scene.visual.intent.orientation, types: ['image'],
-      avoidAssetIds: scene.visual.intent.avoidAssetIds, minDurationMs: 0, limit: 100
+      avoidAssetIds: scene.visual.intent.avoidAssetIds, groupId: options.groupId, minDurationMs: 0, limit: 100
     }), sceneSearchContext(plan, scene))
       .filter(({ asset, reasons }) => (Boolean(intent.query) || reasons.some(reason => reason.includes('人工标签匹配'))) &&
         asset.license.status !== 'unknown' && !scene.visual.intent.avoidAssetIds.includes(asset.id))
@@ -203,7 +214,7 @@ export async function selectSemanticBroll(
   plan: EditPlan,
   database: LibraryDatabase,
   semantic: SemanticReranker,
-  options: { avoidAssetIds?: string[]; videoOnly?: boolean; minScore?: number; signal?: AbortSignal; now?: Date } = {}
+  options: { avoidAssetIds?: string[]; videoOnly?: boolean; groupId?: string; minScore?: number; signal?: AbortSignal; now?: Date } = {}
 ): Promise<EditPlan> {
   if (plan.status !== 'resolved') throw new Error('只有 resolved EditPlan 可以选择素材');
   if (!plan.scenes.some(scene => scene.visual.type === 'kinetic-text')) return plan;
@@ -213,7 +224,8 @@ export async function selectSemanticBroll(
     const start = scene.visual.sourceInMs ?? 0;
     remember(scene.visual.assetId, start, scene.visual.sourceOutMs ?? start + scene.endMs - scene.startMs);
   }
-  const eligible = database.list(10000).filter(asset =>
+  const sourcePool = options.groupId ? database.listByGroup(options.groupId, 10000) : database.list(10000);
+  const eligible = sourcePool.filter(asset =>
     asset.license.status !== 'unknown' &&
     !isOriginalSourceAsset(plan, asset) &&
     ((asset.type === 'video' && (asset.durationMs ?? 0) >= 500) || (!options.videoOnly && asset.type === 'image'))
@@ -310,4 +322,171 @@ export async function selectSemanticBroll(
     }
   }
   return changed ? EditPlanSchema.parse({ ...plan, scenes, revision: plan.revision + 1, updatedAt: (options.now ?? new Date()).toISOString() }) : plan;
+}
+
+export interface CompositionMediaDeps {
+  database: LibraryDatabase;
+  semantic?: SemanticReranker;
+  online?: AutomaticMediaProvider;
+}
+
+export interface CompositionMediaOptions {
+  avoidAssetIds?: string[];
+  mediaSourcePolicy?: MediaSourcePolicy;
+  assetGroupId?: string;
+  assetGroupMode?: AssetGroupMode;
+  signal?: AbortSignal;
+  progress?: (progress: number, message: string) => void;
+  onUpdate?: (plan: EditPlan) => Promise<unknown> | void;
+  now?: Date;
+}
+
+function appendWarning(plan: EditPlan, warning: string, now?: Date): EditPlan {
+  const existing = plan.warnings ?? [];
+  if (existing.includes(warning)) return plan;
+  return EditPlanSchema.parse({
+    ...plan,
+    revision: plan.revision + 1,
+    updatedAt: (now ?? new Date()).toISOString(),
+    warnings: [...existing, warning].slice(0, 30)
+  });
+}
+
+function hasUnfilled(plan: EditPlan): boolean {
+  return plan.scenes.some(scene => scene.visual.type === 'kinetic-text');
+}
+
+/**
+ * Unified local + group pool + semantic + online media selection pipeline.
+ * Honors user media source policy ('prefer-local' | 'local-only') and optional project asset group ('prefer' | 'only').
+ */
+export async function selectCompositionMedia(
+  initialPlan: EditPlan,
+  deps: CompositionMediaDeps,
+  options: CompositionMediaOptions = {}
+): Promise<EditPlan> {
+  const { database, semantic, online } = deps;
+  const avoidAssetIds = options.avoidAssetIds ?? [];
+  const policy: MediaSourcePolicy = options.mediaSourcePolicy ?? initialPlan.input.mediaSourcePolicy ?? 'prefer-local';
+  const requestedGroupId = options.assetGroupId ?? initialPlan.input.assetGroupId;
+  const groupMode: AssetGroupMode = options.assetGroupMode ?? initialPlan.input.assetGroupMode ?? 'prefer';
+  const signal = options.signal ?? new AbortController().signal;
+  const progress = options.progress ?? (() => {});
+  const now = options.now;
+
+  let resolved = initialPlan;
+  const commit = async (next: EditPlan) => {
+    if (next !== resolved) {
+      resolved = next;
+      await options.onUpdate?.(resolved);
+    }
+  };
+
+  const group = requestedGroupId ? database.groupById(requestedGroupId) : undefined;
+  if (requestedGroupId && !group) {
+    await commit(appendWarning(resolved, '指定的素材组已不存在，已按全部本地素材继续选片。', now));
+  }
+  const activeGroupId = group?.id;
+  const restrictLocalToGroup = Boolean(activeGroupId && groupMode === 'only');
+  if (group && restrictLocalToGroup && group.visualCount === 0) {
+    await commit(appendWarning(resolved, `素材组「${group.name}」暂无可用视频或图片。`, now));
+  }
+
+  const runMatchedLocal = async (current: EditPlan, groupId?: string): Promise<EditPlan> => {
+    let next = fillShortLocalVideos(
+      selectBroll(current, database, now, { avoidAssetIds, videoOnly: true, groupId }),
+      database,
+      { avoidAssetIds, groupId }
+    );
+    if (semantic && hasUnfilled(next)) {
+      progress(0.785, groupId && group ? `正在按语义检索素材组「${group.name}」…` : '正在按语义检索本地视频素材…');
+      next = await selectSemanticBroll(next, database, semantic, { avoidAssetIds, videoOnly: true, groupId, signal, now });
+    }
+    return fillMatchedLocalImages(next, database, { avoidAssetIds, groupId, now });
+  };
+
+  // 1. Selected asset group: matched clips first, then remaining unused real-shot clips in that group.
+  if (activeGroupId && group && hasUnfilled(resolved)) {
+    progress(0.78, `正在从素材组「${group.name}」选择画面…`);
+    let groupSelected = await runMatchedLocal(resolved, activeGroupId);
+    if (hasUnfilled(groupSelected)) {
+      groupSelected = fillShortLocalVideos(
+        selectBroll(groupSelected, database, now, { avoidAssetIds, videoOnly: true, groupId: activeGroupId, allowUnmatched: true }),
+        database,
+        { avoidAssetIds, groupId: activeGroupId, allowUnmatched: true }
+      );
+    }
+    if (hasUnfilled(groupSelected)) {
+      groupSelected = selectBroll(groupSelected, database, now, { avoidAssetIds, videoOnly: false, groupId: activeGroupId, allowUnmatched: true });
+    }
+    await commit(groupSelected);
+  }
+
+  // 2. Global local library pass (unless restricted strictly to the selected group).
+  if (!restrictLocalToGroup && hasUnfilled(resolved)) {
+    progress(0.78, activeGroupId ? '素材组已尽量使用，正在从其余本地素材库补充…' : '正在从本地素材库选择画面…');
+    await commit(await runMatchedLocal(resolved));
+  }
+
+  const selectedUrls = () => resolved.scenes.flatMap(scene => {
+    const asset = scene.visual.assetId ? database.byId(scene.visual.assetId) : undefined;
+    return asset ? [asset.license, ...(asset.additionalLicenses ?? [])].flatMap(license => license.sourceUrl ? [license.sourceUrl] : []) : [];
+  });
+
+  // 3. Online video fallback (only when policy allows online supplementation).
+  if (policy !== 'local-only' && online && hasUnfilled(resolved)) {
+    progress(0.80, '正在为本地素材不足的分镜搜索在线画面…');
+    const onlineSelected = await fillOnlineMedia(
+      resolved,
+      online,
+      signal,
+      (fraction, message) => progress(0.80 + 0.04 * fraction, message),
+      selectedUrls(),
+      { types: ['video'] }
+    );
+    await commit(onlineSelected);
+  }
+
+  // 4. Split remaining long gaps and fill with short local videos or still images.
+  if (hasUnfilled(resolved)) {
+    let filled = splitUnfilledScenes(resolved);
+    if (activeGroupId) {
+      filled = selectBroll(filled, database, now, { avoidAssetIds, groupId: activeGroupId, allowUnmatched: true });
+    }
+    if (!restrictLocalToGroup && hasUnfilled(filled)) {
+      filled = selectBroll(filled, database, now, { avoidAssetIds });
+      if (semantic && hasUnfilled(filled)) {
+        filled = await selectSemanticBroll(filled, database, semantic, { avoidAssetIds, signal, now });
+      }
+    }
+    if (filled.scenes.some((scene, idx) => scene.visual.assetId !== resolved.scenes[idx]?.visual.assetId) ||
+        filled.scenes.length !== resolved.scenes.length) {
+      await commit(filled);
+    }
+  }
+
+  // 5. Online image fallback (only when policy allows online supplementation).
+  if (policy !== 'local-only' && online && hasUnfilled(resolved)) {
+    const images = await fillOnlineMedia(
+      resolved,
+      online,
+      signal,
+      (fraction, message) => progress(0.84 + 0.02 * fraction, message),
+      selectedUrls(),
+      { types: ['image'] }
+    );
+    await commit(images);
+  }
+
+  // 6. Contextual warning when scenes remain kinetic-text.
+  if (hasUnfilled(resolved)) {
+    const warning = policy === 'local-only' && restrictLocalToGroup && group
+      ? `当前仅使用素材组「${group.name}」（不联网），部分分镜素材不足，已使用动态文字补齐。`
+      : policy === 'local-only'
+        ? '当前为「仅使用本地素材」模式，部分分镜未匹配到本地画面，已使用动态文字补齐。'
+        : '部分画面未找到可用素材，已使用动态文字补齐。';
+    await commit(appendWarning(resolved, warning, now));
+  }
+
+  return resolved;
 }

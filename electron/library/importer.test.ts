@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LibraryDatabase } from './database.js';
-import { AssetImporter } from './importer.js';
+import { AssetImporter, scanMediaFolder } from './importer.js';
 
 const temporary: string[] = [];
 afterEach(async () => Promise.all(temporary.splice(0).map(item => rm(item, { recursive: true, force: true }))));
@@ -22,6 +22,62 @@ describe('AssetImporter', () => {
     expect(first.filePath).toBe(file);
     expect(first.tags).toEqual(expect.arrayContaining(['电商', '商品', '展示']));
     expect(thumbnailer.create).toHaveBeenCalledTimes(1);
+    database.close();
+  });
+
+  it('scans folders recursively, skips hidden and unsupported files, auto-groups assets, and syncs incremental additions', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-folder-')); temporary.push(root);
+    const folder = path.join(root, '咖啡机实拍');
+    const sub = path.join(folder, '特写');
+    const hidden = path.join(folder, '.hidden');
+    await mkdir(sub, { recursive: true });
+    await mkdir(hidden, { recursive: true });
+    const clip1 = path.join(folder, 'IMG_001.mp4');
+    const clip2 = path.join(sub, 'IMG_002.jpg');
+    await writeFile(clip1, 'video-one');
+    await writeFile(clip2, 'image-two');
+    await writeFile(path.join(folder, 'notes.txt'), 'ignore-me');
+    await writeFile(path.join(hidden, 'secret.mp4'), 'hidden-video');
+
+    const scanned = await scanMediaFolder(folder);
+    expect(scanned.files).toEqual([clip1, clip2]);
+    expect(scanned.skippedCount).toBe(1);
+    expect(scanned.truncated).toBe(false);
+
+    const database = new LibraryDatabase(path.join(root, 'library.sqlite'));
+    const probe = {
+      probe: vi.fn(async (file: string) => file.endsWith('.jpg')
+        ? { width: 1080, height: 1920, hasAudio: false }
+        : { durationMs: 4000, width: 1080, height: 1920, fps: 30, hasAudio: false })
+    };
+    const importer = new AssetImporter(database, probe, path.join(root, 'derived'));
+
+    // Pre-import clip1 individually so folder import must link the existing asset without duplicating it.
+    const preImported = await importer.import({ filePath: clip1, tags: [], license: { status: 'user-owned', source: 'user-import' } });
+    const first = await importer.importFolder(folder);
+    expect(first.group.name).toBe('咖啡机实拍');
+    expect(first.group.assetCount).toBe(2);
+    expect(first.group.visualCount).toBe(2);
+    expect(first.addedCount).toBe(1);
+    expect(first.existingCount).toBe(1);
+    expect(first.assets.map(asset => asset.id)).toContain(preImported.id);
+    expect(database.byId(preImported.id)?.groupIds).toEqual([first.group.id]);
+
+    // Add a new clip and re-import the same folder -> reuses group and adds only the new file.
+    const clip3 = path.join(folder, 'IMG_003.mp4');
+    await writeFile(clip3, 'video-three');
+    const synced = await importer.importFolder(folder, { groupId: first.group.id });
+    expect(synced.group.id).toBe(first.group.id);
+    expect(synced.group.assetCount).toBe(3);
+    expect(synced.addedCount).toBe(1);
+    expect(synced.existingCount).toBe(2);
+
+    // Empty folder without existing group throws a friendly message without creating an orphan group.
+    const emptyFolder = path.join(root, '空文件夹');
+    await mkdir(emptyFolder, { recursive: true });
+    await writeFile(path.join(emptyFolder, 'readme.txt'), 'no media');
+    await expect(importer.importFolder(emptyFolder)).rejects.toThrow(/没有可导入/);
+    expect(database.listGroups()).toHaveLength(1);
     database.close();
   });
 });

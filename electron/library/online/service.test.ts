@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createDraftEditPlan } from '../../../shared/edit-plan.js';
-import type { OnlineSearchRequest, OnlineSource } from '../../../shared/library.js';
+import { ConfigureOnlineSourceSchema, type OnlineSearchRequest, type OnlineSource } from '../../../shared/library.js';
 import { resolveEditPlan } from '../../composition/resolver.js';
 import { fillOnlineMedia } from '../automatic-media.js';
 import { LibraryDatabase } from '../database.js';
@@ -259,4 +259,24 @@ it('does not query or import another source after cancelling a download', async 
   await expect(pending).rejects.toHaveProperty('name', 'AbortError');
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(db().list()).toEqual([]);
+});
+
+it('skips Wikimedia during automatic fallback when wikimedia automatic is disabled, while keeping manual search available', async () => {
+  expect(ConfigureOnlineSourceSchema.parse({ source: 'wikimedia', automatic: false })).toEqual({ source: 'wikimedia', automatic: false });
+  expect(() => ConfigureOnlineSourceSchema.parse({ source: 'wikimedia', key: 'nope' })).toThrow();
+
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(commons()));
+  const { first } = await fixture(fetcher, { wikimedia: { key: '', automatic: false } });
+  const wikimediaStatus = first.status().find(item => item.source === 'wikimedia');
+  expect(wikimediaStatus).toMatchObject({ state: 'ready', configured: true, automatic: false });
+
+  // Automatic acquire must skip Wikimedia completely (zero requests, no timeout/SSL failure).
+  const autoResult = await first.acquire(request, 2000, new Set(), signal());
+  expect(autoResult.asset).toBeUndefined();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  // Manual search still works when user explicitly searches online.
+  const manualResult = await first.search(request, signal());
+  expect(manualResult.source).toBe('wikimedia');
+  expect(hosts(fetcher)).toEqual(['commons.wikimedia.org']);
 });

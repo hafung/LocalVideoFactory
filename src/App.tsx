@@ -9,12 +9,12 @@ import { PublishPanel } from './PublishPanel';
 import type { HyperframesPlayer } from '@hyperframes/player';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, Check, ChevronDown, Download, Film, FolderOpen, Image,
+  Activity, Check, ChevronDown, Download, Film, Folder, FolderOpen, FolderPlus, Image,
   Play, Plus, RefreshCw, Settings2, Sparkles, Square, Upload, Video, WandSparkles, X
 } from 'lucide-react';
 import { estimateDuration } from '../shared/markup';
 import type { EditPlan, CaptionCue } from '../shared/edit-plan';
-import type { MediaAsset } from '../shared/library';
+import type { AssetGroup, AssetGroupMode, MediaAsset, MediaSourcePolicy } from '../shared/library';
 import type { SceneChoice } from '../shared/scene-candidates';
 import type { CompositionProgressEvent, EngineStatus, ExternalTtsStatus, GenerateCompositionRequest, ExportProgress, VoiceProfile } from '../shared/types';
 import type { ModelDownloadMirror, ModelSetupStatus, ModelStorageInfo, OptionalModel, OptionalModelStatus } from '../shared/model-downloads';
@@ -63,9 +63,9 @@ function formatStorageSize(bytes?: number): string {
 
 export type WorkspaceDialog = 'settings' | 'library' | 'audio' | 'online';
 
-export function App({ active, dialog, openDialog, assets, refreshAssets }: {
+export function App({ active, dialog, openDialog, assets, assetGroups = [], refreshAssets }: {
   active: boolean; dialog?: WorkspaceDialog; openDialog: (dialog?: WorkspaceDialog) => void;
-  assets: MediaAsset[]; refreshAssets: () => Promise<void>;
+  assets: MediaAsset[]; assetGroups?: AssetGroup[]; refreshAssets: () => Promise<void>;
 }) {
   const [script, setScript] = useState('产品很好，却一直卖不出去？问题也许不在产品，而在表达。让帧舟把文案、旁白和画面编成一条完整视频。');
   const [voiceId, setVoiceId] = useState('vivian');
@@ -84,6 +84,16 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
   const [captionEdits, setCaptionEdits] = useState<Record<string, string>>({});
   const [captionError, setCaptionError] = useState('');
   const [sourceVideoPath, setSourceVideoPath] = useState<string>();
+  const [mediaSourcePolicy, setMediaSourcePolicy] = useState<MediaSourcePolicy>(() => {
+    try { return localStorage.getItem('voxweave-media-source-policy') === 'local-only' ? 'local-only' : 'prefer-local'; }
+    catch { return 'prefer-local'; }
+  });
+  const [assetGroupId, setAssetGroupId] = useState('');
+  const [assetGroupMode, setAssetGroupMode] = useState<AssetGroupMode>('prefer');
+  const [folderImportBusy, setFolderImportBusy] = useState(false);
+  const [folderImportError, setFolderImportError] = useState('');
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const sourcePickerRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const settingsOpen = dialog === 'settings';
   const libraryView = settingsOpen ? undefined : dialog;
@@ -199,6 +209,22 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
     return () => { mounted = false; unsubscribe(); unsubscribeOptional?.(); };
   }, []);
   useEffect(() => {
+    if (!sourceMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!sourcePickerRef.current?.contains(event.target as Node)) setSourceMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSourceMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sourceMenuOpen]);
+
+  useEffect(() => {
     if (settingsOpen) void refreshModelSettings().catch(() => undefined);
   }, [settingsOpen]);
 
@@ -233,6 +259,9 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
       setCaptionStyle(last.plan.template.captionStyle);
       setCaptionHighlight(last.plan.template.captionHighlight ?? 'word');
       setSourceVideoPath(last.plan.input.sourceVideoPath); setVoiceId(last.plan.narration.voiceId);
+      if (last.plan.input.mediaSourcePolicy) setMediaSourcePolicy(last.plan.input.mediaSourcePolicy);
+      setAssetGroupId(last.plan.input.assetGroupId ?? '');
+      setAssetGroupMode(last.plan.input.assetGroupMode ?? 'prefer');
       if (last.preview) setPreview(last.preview);
     }).catch(() => undefined);
     return desktop.onCompositionProgress(event => {
@@ -275,14 +304,53 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
   useEffect(() => {
     if (showSetup && !modelStorage) void api()?.modelStorageInfo?.().then(setModelStorage).catch(() => undefined);
   }, [showSetup, modelStorage]);
+  const selectedGroup = assetGroupId ? assetGroups.find(group => group.id === assetGroupId) : undefined;
+  const mediaPolicyDirty = !!plan && (
+    mediaSourcePolicy !== (plan.input.mediaSourcePolicy ?? 'prefer-local') ||
+    (selectedGroup?.id ?? '') !== (plan.input.assetGroupId ?? '') ||
+    (Boolean(selectedGroup) && assetGroupMode !== (plan.input.assetGroupMode ?? 'prefer'))
+  );
   const audioDirty = !!plan && (bgmAsset !== (plan.bgm.enabled ? plan.bgm.assetId ?? '' : '') || bgmVolume !== plan.bgm.volume || bgmDucking !== plan.bgm.ducking ||
     narrationVolume !== plan.audio.narrationVolume || originalEnabled !== plan.audio.originalEnabled ||
     originalVolume !== plan.audio.originalVolume || originalDucking !== plan.audio.originalDucking);
   const contentDirty = !plan || script.trim() !== plan.input.script ||
     voiceId !== plan.narration.voiceId || sourceVideoPath !== plan.input.sourceVideoPath || captionStyle !== plan.template.captionStyle ||
     aspectRatio !== (plan.canvas.width === plan.canvas.height ? '1:1' : plan.canvas.width > plan.canvas.height ? '16:9' : '9:16');
-  const compositionDirty = contentDirty || captionHighlight !== (plan?.template.captionHighlight ?? 'word');
+  const compositionDirty = contentDirty || captionHighlight !== (plan?.template.captionHighlight ?? 'word') || mediaPolicyDirty;
   const needsGeneration = compositionDirty || audioDirty || !preview;
+  const moreSummary = [
+    selectedGroup ? `素材组: ${selectedGroup.name}` : '',
+    mediaSourcePolicy === 'local-only' ? '仅本地' : '',
+    plan && preview ? '音轨' : ''
+  ].filter(Boolean).join(' · ');
+  const mediaPoolHint = selectedGroup
+    ? assetGroupMode === 'only'
+      ? mediaSourcePolicy === 'local-only'
+        ? `全程仅使用「${selectedGroup.name}」内素材，不混入其他素材且不联网补画面。`
+        : `本地仅使用「${selectedGroup.name}」，不足时联网补充画面。`
+      : mediaSourcePolicy === 'local-only'
+        ? `优先使用「${selectedGroup.name}」，不足时补充其余本地素材，不联网。`
+        : `优先使用「${selectedGroup.name}」，不足时依次补充其余本地与在线素材。`
+    : mediaSourcePolicy === 'local-only'
+      ? '仅使用本地素材库，不会联网请求在线图库；无匹配时以动态文字补齐。'
+      : '默认优先匹配本地素材库，不足时自动在线补充画面。';
+  function updateMediaSourcePolicy(next: MediaSourcePolicy) {
+    setMediaSourcePolicy(next);
+    try { localStorage.setItem('voxweave-media-source-policy', next); } catch { /* Storage may be disabled. */ }
+  }
+  async function importFolderPool(clearSourceVideo = false) {
+    setFolderImportBusy(true); setFolderImportError('');
+    try {
+      const report = await api()?.importAssetFolder?.();
+      if (!report) return;
+      await refreshAssets();
+      setAssetGroupId(report.group.id);
+      if (clearSourceVideo) { setSourceVideoPath(undefined); setOriginalEnabled(false); }
+      setSourceMenuOpen(false);
+    } catch (error) {
+      setFolderImportError(error instanceof Error ? error.message : String(error));
+    } finally { setFolderImportBusy(false); }
+  }
   const audioSettings = () => ({
     bgm: { enabled: !!bgmAsset, assetId: bgmAsset || undefined, volume: bgmVolume, ducking: bgmDucking },
     audio: { narrationVolume, originalEnabled: !!sourceVideoPath && originalEnabled, originalVolume, originalDucking }
@@ -311,7 +379,13 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
     setExportProgress(undefined);
     setProgress({ jobId: 'pending', phase: 'drafting', progress: 0.01, message: '正在创建本地工程…' });
     try {
-      const result = await desktop.generateComposition({ script, voiceId, aspectRatio, captionStyle, captionHighlight, sourceVideoPath, language: voiceLanguages[voiceId] ?? 'Chinese', precision: 'int8', ...audioSettings(), playbackRate });
+      const result = await desktop.generateComposition({
+        script, voiceId, aspectRatio, captionStyle, captionHighlight, sourceVideoPath,
+        mediaSourcePolicy,
+        assetGroupId: selectedGroup?.id,
+        assetGroupMode: selectedGroup ? assetGroupMode : undefined,
+        language: voiceLanguages[voiceId] ?? 'Chinese', precision: 'int8', ...audioSettings(), playbackRate
+      });
       jobRef.current = result.jobId; setJobId(result.jobId); setProjectId(result.projectId);
     } catch (error) {
       setProgress({ jobId: 'failed', phase: 'error', progress: 0, message: error instanceof Error ? error.message : String(error), recoverable: true });
@@ -580,12 +654,84 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
           <small><b>约 {estimatedSeconds || '—'} 秒</b>{script.length.toLocaleString()} / 8,000</small>
         </label>
 
-        <div className="source-card">
-          <div className="source-copy"><span className="source-icon"><Video size={18}/></span><div><b>原始视频</b><small>可选；不添加也能用素材与动效完成视频</small></div></div>
-          {sourceVideoPath ? <div className="source-selected"><span title={sourceVideoPath}>{sourceVideoPath.split(/[\\/]/u).at(-1)}</span><button aria-label="移除原始视频" onClick={() => { setSourceVideoPath(undefined); setOriginalEnabled(false); }} disabled={working}><X size={15}/></button></div>
-            : <button className="secondary-button" onClick={chooseSource} disabled={working}><Upload size={15}/> 添加视频</button>}
+        <div className="source-picker-wrap" ref={sourcePickerRef}>
+          <div className="source-card">
+            <div className="source-copy">
+              <span className="source-icon">{sourceVideoPath ? <Video size={18}/> : selectedGroup ? <Folder size={18}/> : <FolderOpen size={18}/>}</span>
+              <div>
+                <b title={sourceVideoPath ?? selectedGroup?.name}>
+                  {sourceVideoPath ? `长原片 · ${sourceVideoPath.split(/[\\/]/u).at(-1)}`
+                    : selectedGroup ? `素材组 · ${selectedGroup.name}`
+                    : '画面素材'}
+                </b>
+                <small>
+                  {sourceVideoPath
+                    ? `智能选段 · 可留原声${selectedGroup ? ` · 补画面优先「${selectedGroup.name}」` : ''}`
+                    : selectedGroup
+                      ? `${selectedGroup.visualCount} 个可用画面 · ${assetGroupMode === 'only' ? '仅使用该组' : '优先使用该组'}`
+                      : '可选；不添加也会从素材库自动配画面'}
+                </small>
+              </div>
+            </div>
+            <div className="source-card-actions">
+              {selectedGroup && !sourceVideoPath && <button type="button" className="source-mode-pill" disabled={working}
+                title="点击切换素材组使用方式"
+                onClick={() => setAssetGroupMode(mode => mode === 'only' ? 'prefer' : 'only')}>
+                {assetGroupMode === 'only' ? '仅用该组' : '优先该组'}
+              </button>}
+              {(sourceVideoPath || selectedGroup) ? <>
+                <button type="button" className="source-change-btn" aria-expanded={sourceMenuOpen} aria-label="更换画面素材"
+                  disabled={working || folderImportBusy} onClick={() => setSourceMenuOpen(open => !open)}>更换</button>
+                <button type="button" className="source-clear-btn" aria-label={sourceVideoPath ? '移除长原片' : '清除已选素材组'}
+                  disabled={working} onClick={() => {
+                    if (sourceVideoPath) { setSourceVideoPath(undefined); setOriginalEnabled(false); }
+                    else setAssetGroupId('');
+                    setSourceMenuOpen(false);
+                  }}><X size={15}/></button>
+              </> : <button type="button" className="secondary-button" aria-expanded={sourceMenuOpen}
+                disabled={working || folderImportBusy} onClick={() => setSourceMenuOpen(open => !open)}>
+                <Upload size={14}/> {folderImportBusy ? '导入中…' : '选择素材'} <ChevronDown size={13}/>
+              </button>}
+            </div>
+          </div>
+          {sourceMenuOpen && <div className="source-popover" role="menu" aria-label="选择画面素材来源">
+            <div className="source-popover-section">
+              <span>实拍素材池 · 多段混剪</span>
+              {Boolean(api()?.importAssetFolder) && <button type="button" role="menuitem" className="source-popover-item" disabled={folderImportBusy}
+                onClick={() => void importFolderPool(true)}>
+                <FolderPlus size={15}/>
+                <div><b>导入实拍文件夹（自动成组）</b><small>递归扫描视频与图片，自动建立素材组</small></div>
+              </button>}
+              {assetGroups.length > 0 && <div className="source-popover-groups">
+                {assetGroups.map(group => <button type="button" role="menuitem" key={group.id}
+                  className={`source-popover-item ${selectedGroup?.id === group.id && !sourceVideoPath ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setAssetGroupId(group.id);
+                    setSourceVideoPath(undefined);
+                    setOriginalEnabled(false);
+                    setSourceMenuOpen(false);
+                  }}>
+                  <Folder size={14}/>
+                  <div><b>{group.name}</b><small>{group.visualCount} 个可用画面</small></div>
+                  {selectedGroup?.id === group.id && !sourceVideoPath && <Check size={14} className="source-popover-check"/>}
+                </button>)}
+              </div>}
+            </div>
+            <div className="source-popover-divider"/>
+            <div className="source-popover-section">
+              <span>单条长原片 · 智能选段</span>
+              <button type="button" role="menuitem" className="source-popover-item" onClick={() => {
+                setSourceMenuOpen(false);
+                void chooseSource();
+              }}>
+                <Video size={15}/>
+                <div><b>选择单条长视频…</b><small>从完整录屏或产品演示长片中挑片段，支持保留原声</small></div>
+              </button>
+            </div>
+          </div>}
         </div>
-        {sourceError && <p className="field-error" role="alert">原始视频入库失败：{sourceError}</p>}
+        {sourceError && <p className="field-error" role="alert">长原片入库失败：{sourceError}</p>}
+        {folderImportError && !moreOpen && <p className="field-error" role="alert">{folderImportError}</p>}
         {sourceVideoPath && <div className="source-model-prompt">
           <p className="candidate-message">{sourceAnalysisReady ? '应用会根据旁白，从原片画面和原声中挑选合适片段。' : '想从原片里自动挑片段？启用智能选段。'}</p>
           {!sourceAnalysisReady && (optionalModels?.scene.downloadable || optionalModels?.scene.installed
@@ -593,7 +739,7 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
             : <button className="text-action" onClick={() => openDialog('settings')}>查看创作设置</button>)}
         </div>}
 
-        <button className="more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}><Settings2 size={15}/> 更多设置{plan && preview ? ' · 音轨' : ''} <ChevronDown size={15}/></button>
+        <button className="more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}><Settings2 size={15}/> 更多设置{moreSummary ? ` · ${moreSummary}` : ''} <ChevronDown size={15}/></button>
         {moreOpen && <div className="settings-grid">
           <label><span>音色</span>{usingExternalTts ? (
             <div className="external-voice-note">
@@ -610,6 +756,38 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
           <label><span>画幅</span><select disabled={working} value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
           <label><span>字幕风格</span><select disabled={working} value={captionStyle} onChange={event => setCaptionStyle(event.target.value as typeof captionStyle)}><option value="commerce-bold">电商强调</option><option value="opinion-clean">观点口播</option><option value="brand-minimal">品牌极简</option><option value="info-card">信息卡片</option></select></label>
           <label><span>字幕高亮</span><select aria-label="字幕高亮粒度" disabled={working} value={captionHighlight} onChange={event => setCaptionHighlight(event.target.value as typeof captionHighlight)}><option value="none">无动态高亮</option><option value="word">按词高亮</option><option value="phrase">按短语高亮</option></select></label>
+          <div className="media-pool-controls">
+            <div className="media-pool-header">
+              <b>素材池与来源</b>
+              {Boolean(api()?.importAssetFolder) && <button type="button" className="text-action" disabled={working || folderImportBusy} onClick={() => void importFolderPool()}>
+                <FolderPlus size={13}/> {folderImportBusy ? '正在导入…' : '导入文件夹'}
+              </button>}
+            </div>
+            <div className="media-pool-grid">
+              <label>
+                <span>指定素材组</span>
+                <select aria-label="指定素材组" disabled={working || folderImportBusy} value={selectedGroup?.id ?? ''}
+                  onChange={event => { setAssetGroupId(event.target.value); setFolderImportError(''); }}>
+                  <option value="">全部本地素材（默认）</option>
+                  {assetGroups.map(group => <option key={group.id} value={group.id}>{group.name}（{group.visualCount} 个画面）</option>)}
+                </select>
+              </label>
+              <label>
+                <span>素材来源策略</span>
+                <select aria-label="素材来源策略" disabled={working} value={mediaSourcePolicy}
+                  onChange={event => updateMediaSourcePolicy(event.target.value as MediaSourcePolicy)}>
+                  <option value="prefer-local">优先本地，不足时在线补充</option>
+                  <option value="local-only">仅使用本地素材</option>
+                </select>
+              </label>
+            </div>
+            {selectedGroup && <div className="media-pool-mode" role="group" aria-label="素材组使用方式">
+              <button type="button" aria-pressed={assetGroupMode === 'prefer'} disabled={working} onClick={() => setAssetGroupMode('prefer')}>优先使用该组</button>
+              <button type="button" aria-pressed={assetGroupMode === 'only'} disabled={working} onClick={() => setAssetGroupMode('only')}>仅使用该组</button>
+            </div>}
+            <small className="media-pool-hint">{mediaPoolHint}</small>
+            {folderImportError && <p className="field-error" role="alert">{folderImportError}</p>}
+          </div>
           {plan && preview && <div className="bgm-controls">
             <b>音轨</b>
             <label>旁白音量 {Math.round(narrationVolume * 100)}%<input type="range" min="0" max="2" step="0.01" value={narrationVolume} disabled={working} onChange={event => setNarrationVolume(Number(event.target.value))}/></label>
@@ -634,7 +812,7 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
         <div className="preview-heading"><div><span>PREVIEW</span><h2 id="preview-title">成片预览</h2></div>{plan && <span className="revision">R{plan.revision} · {plan.scenes.length} 个分镜</span>}</div>
         <div className={`preview-stage ${preview ? 'ready' : ''}`} style={preview ? { aspectRatio: `${preview.width}/${preview.height}` } : undefined}>
           {preview ? <hyperframes-player key={preview.entryUrl} ref={playerRef} src={preview.entryUrl} width={preview.width} height={preview.height} controls/>
-            : <div className="empty-preview"><span><Film size={29}/></span><h3>{working ? '正在编织画面' : '等待第一条成片'}</h3><p>{working ? '旁白生成后，画面与字幕会出现在这里。' : '输入文案即可开始；原始视频不是必填项。'}</p></div>}
+            : <div className="empty-preview"><span><Film size={29}/></span><h3>{working ? '正在编织画面' : '等待第一条成片'}</h3><p>{working ? '旁白生成后，画面与字幕会出现在这里。' : '输入文案即可开始；不添加素材也会自动配画面。'}</p></div>}
         </div>
         {previewError && <div className="preview-error" role="alert"><span>{previewError}</span><button onClick={() => setPreview(value => value ? { ...value, entryUrl: `${value.entryUrl}?retry=${Date.now()}` } : value)}><RefreshCw size={14}/> 重试加载</button></div>}
 
@@ -721,6 +899,8 @@ export function App({ active, dialog, openDialog, assets, refreshAssets }: {
 
     {libraryView && <Modal title="素材库" subtitle={libraryView === 'audio' ? '导入音频后，回到背景音乐下拉框选择配乐' : '整理画面、图片与声音，两种创作模式都可以使用。'} close={() => openDialog()} wide workspace>
       <LibraryPanel initialTab={libraryView === 'online' ? 'online' : undefined} initialType={libraryView === 'audio' ? 'audio' : undefined} changed={refreshAssets} onOnlineSettings={() => openDialog('settings')}
+        activeGroupId={active ? selectedGroup?.id : undefined}
+        onUseGroup={active && !working ? groupId => { setAssetGroupId(groupId); setMoreOpen(true); } : undefined}
         useBgm={active && plan && preview && !working ? asset => { setBgmAsset(asset.id); openDialog(); } : undefined}/>
     </Modal>}
 

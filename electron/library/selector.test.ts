@@ -4,7 +4,7 @@ import type { MediaAsset } from '../../shared/library.js';
 import { planDraft } from '../composition/planner.js';
 import { resolveEditPlan } from '../composition/resolver.js';
 import { LibraryDatabase } from './database.js';
-import { selectBroll, fillShortLocalVideos, fillMatchedLocalImages, selectSemanticBroll } from './selector.js';
+import { selectBroll, fillShortLocalVideos, fillMatchedLocalImages, selectSemanticBroll, selectCompositionMedia } from './selector.js';
 import { SemanticReranker } from './semantic.js';
 
 it('keeps two short related sentences on one continuous B-roll shot', () => {
@@ -179,4 +179,142 @@ it('uses semantic reranker fallback for synonym-tagged local videos above thresh
   const matched = await selectSemanticBroll(resolved, database, new SemanticReranker({ embed }), { videoOnly: true });
   expect(matched.scenes[0].visual.assetId).toBe('synonym-fur');
   database.close();
+});
+
+describe('selectCompositionMedia (M1 asset groups & offline source policy)', () => {
+  function makeVideo(id: string, fingerprintChar: string, tags: string[], durationMs = 4000): MediaAsset {
+    return {
+      id, filePath: `/media/${id}.mp4`, fingerprint: fingerprintChar.repeat(64),
+      type: 'video', name: `${id}.mp4`, durationMs, width: 1080, height: 1920, fps: 30, hasAudio: false,
+      tags, autoTags: tags, manualTags: [], transcript: '',
+      license: { status: 'user-owned', source: 'user-import' }, createdAt: '2026-12-01T00:00:00.000Z'
+    };
+  }
+
+  function makePlan(options: {
+    script?: string;
+    segments: Array<{ id: string; text: string; startMs: number; endMs: number }>;
+    mediaSourcePolicy?: 'prefer-local' | 'local-only';
+    assetGroupId?: string;
+    assetGroupMode?: 'prefer' | 'only';
+  }) {
+    const draft = createDraftEditPlan({
+      id: 'm1-policy',
+      script: options.script ?? options.segments.map(s => s.text).join(''),
+      voiceId: 'vivian',
+      mediaSourcePolicy: options.mediaSourcePolicy,
+      assetGroupId: options.assetGroupId,
+      assetGroupMode: options.assetGroupMode,
+      keywords: text => text.includes('咖啡') ? ['咖啡'] : text.includes('海边') ? ['海边'] : ['特写']
+    });
+    const durationMs = options.segments.at(-1)!.endMs;
+    return resolveEditPlan(draft, { narration: { audioPath: '/voice.wav', durationMs, segments: options.segments } });
+  }
+
+  it('never invokes online media when mediaSourcePolicy is local-only', async () => {
+    const database = new LibraryDatabase(':memory:');
+    const online = { acquire: vi.fn(async () => ({ asset: undefined })) };
+    const plan = makePlan({
+      segments: [{ id: 'scene-001', text: '宇宙飞船启航。', startMs: 0, endMs: 2500 }],
+      mediaSourcePolicy: 'local-only'
+    });
+    const result = await selectCompositionMedia(plan, { database, online });
+    expect(online.acquire).not.toHaveBeenCalled();
+    expect(result.scenes[0].visual.type).toBe('kinetic-text');
+    expect(result.warnings?.some(warning => warning.includes('仅使用本地素材'))).toBe(true);
+    database.close();
+  });
+
+  it('uses unlabelled real-shot clips inside a selected group and strictly isolates when group mode is only', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(makeVideo('shot-1', '1', ['视频', '竖屏'], 3000));
+    database.upsert(makeVideo('other-matching', '2', ['视频', '竖屏', '咖啡'], 5000));
+    const group = database.createOrGetGroup({ name: '实拍组' });
+    database.addAssetsToGroup(group.id, ['shot-1']);
+
+    const online = { acquire: vi.fn(async () => ({ asset: undefined })) };
+    const plan = makePlan({
+      segments: [
+        { id: 'scene-001', text: '咖啡萃取过程。', startMs: 0, endMs: 3000 },
+        { id: 'scene-002', text: '咖啡拉花展示。', startMs: 3000, endMs: 6000 }
+      ],
+      mediaSourcePolicy: 'local-only',
+      assetGroupId: group.id,
+      assetGroupMode: 'only'
+    });
+    const result = await selectCompositionMedia(plan, { database, online });
+    expect(online.acquire).not.toHaveBeenCalled();
+    expect(result.scenes[0].visual.assetId).toBe('shot-1');
+    // Must NOT leak 'other-matching' from outside the group.
+    expect(result.scenes.every(scene => scene.visual.assetId !== 'other-matching')).toBe(true);
+    expect(result.scenes.some(scene => scene.visual.type === 'kinetic-text')).toBe(true);
+    expect(result.warnings?.some(warning => warning.includes('仅使用素材组「实拍组」'))).toBe(true);
+    database.close();
+  });
+
+  it('prefers the selected group first and falls back to other local assets when group mode is prefer', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(makeVideo('group-clip', '3', ['视频', '竖屏'], 2500));
+    database.upsert(makeVideo('global-coffee', '4', ['视频', '竖屏', '咖啡'], 4000));
+    const group = database.createOrGetGroup({ name: '首轮实拍' });
+    database.addAssetsToGroup(group.id, ['group-clip']);
+
+    const online = { acquire: vi.fn(async () => ({ asset: undefined })) };
+    const plan = makePlan({
+      segments: [
+        { id: 'scene-001', text: '咖啡豆研磨。', startMs: 0, endMs: 2500 },
+        { id: 'scene-002', text: '咖啡香气四溢。', startMs: 2500, endMs: 5000 }
+      ],
+      mediaSourcePolicy: 'local-only',
+      assetGroupId: group.id,
+      assetGroupMode: 'prefer'
+    });
+    const result = await selectCompositionMedia(plan, { database, online });
+    expect(online.acquire).not.toHaveBeenCalled();
+    expect(result.scenes.map(scene => scene.visual.assetId)).toEqual(['group-clip', 'global-coffee']);
+    database.close();
+  });
+
+  it('supplements online when prefer-local is active and local group footage runs out', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(makeVideo('group-only-clip', '5', ['视频', '竖屏'], 2000));
+    const onlineClip = database.upsert({
+      ...makeVideo('online-clip', '6', ['视频', '竖屏'], 3000),
+      license: { status: 'licensed', source: 'pexels', sourceUrl: 'https://www.pexels.com/video/6/' }
+    });
+    const group = database.createOrGetGroup({ name: '短素材组' });
+    database.addAssetsToGroup(group.id, ['group-only-clip']);
+
+    const online = {
+      acquire: vi.fn(async () => ({ asset: onlineClip }))
+    };
+    const plan = makePlan({
+      segments: [
+        { id: 'scene-001', text: '海边日出。', startMs: 0, endMs: 2000 },
+        { id: 'scene-002', text: '海边微风。', startMs: 2000, endMs: 4500 }
+      ],
+      mediaSourcePolicy: 'prefer-local',
+      assetGroupId: group.id,
+      assetGroupMode: 'only'
+    });
+    const result = await selectCompositionMedia(plan, { database, online });
+    expect(online.acquire).toHaveBeenCalled();
+    expect(result.scenes.map(scene => scene.visual.assetId)).toEqual(['group-only-clip', 'online-clip']);
+    database.close();
+  });
+
+  it('degrades gracefully with a warning if the configured asset group was deleted', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(makeVideo('fallback-local', '7', ['视频', '竖屏', '咖啡'], 4000));
+    const plan = makePlan({
+      segments: [{ id: 'scene-001', text: '咖啡风味。', startMs: 0, endMs: 2500 }],
+      mediaSourcePolicy: 'local-only',
+      assetGroupId: 'missing-group-id',
+      assetGroupMode: 'only'
+    });
+    const result = await selectCompositionMedia(plan, { database });
+    expect(result.scenes[0].visual.assetId).toBe('fallback-local');
+    expect(result.warnings?.some(warning => warning.includes('素材组已不存在'))).toBe(true);
+    database.close();
+  });
 });

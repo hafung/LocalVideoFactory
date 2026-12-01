@@ -25,8 +25,7 @@ import { AssetImporter, FfmpegThumbnailer } from './library/importer.js';
 import { NoReplacementAssetError, applySceneChoice, replaceSceneAsset } from './library/replace-scene.js';
 import { listSceneCandidates } from './library/scene-candidates.js';
 import { LocalLlamaEmbedder, SemanticReranker } from './library/semantic.js';
-import { selectBroll, splitUnfilledScenes, fillShortLocalVideos, fillMatchedLocalImages, selectSemanticBroll } from './library/selector.js';
-import { fillOnlineMedia } from './library/automatic-media.js';
+import { selectCompositionMedia } from './library/selector.js';
 import { alignNarration, senseVoiceNarrationTranscriber } from './alignment/narration.js';
 import { CLONE_TTS_MODEL, DEFAULT_TTS_MODEL, TTS_SETUP_VERSION, describeTtsModel, narrationModelPath, resetTtsDevelopmentData } from './tts-model.js';
 import { getDirectoryUsage, getFreeSpace, migrateModelDirectory, ModelDownloader, type LocalModelSources } from './model-downloads.js';
@@ -43,7 +42,11 @@ import {
 import { DraftPlanRequestSchema, EditPlanSchema, type EditPlan } from '../shared/edit-plan.js';
 import { CaptionHighlightSchema } from '../shared/edit-plan.js';
 import { updateCaptionHighlight } from './composition/caption-editing.js';
-import { AssetTypeSchema, ImportAssetRequestSchema, UpdateTagsSchema, SearchAssetsRequestSchema, type ImportReport } from '../shared/library.js';
+import {
+  AssetSearchFilterSchema, AssetTypeSchema, CreateAssetGroupSchema, ImportAssetRequestSchema,
+  RenameAssetGroupSchema, SearchAssetsRequestSchema, UpdateAssetGroupMembersSchema, UpdateTagsSchema,
+  type ImportReport
+} from '../shared/library.js';
 import { isOnlineSource, type CoverrTier } from '../shared/library.js';
 import { searchAssets } from './library/search.js';
 import { refreshedAutomaticTags } from './library/tags.js';
@@ -72,6 +75,7 @@ if ((process.env.VOXWEAVE_COMPOSITION_SMOKE_RESULT || process.env.VOXWEAVE_SMOKE
 interface Settings extends EngineConfig {
   lastProjectId?: string; voiceProfiles?: VoiceProfile[];
   pexelsKeyEncrypted?: string; pixabayKeyEncrypted?: string; coverrKeyEncrypted?: string; coverrTier?: CoverrTier;
+  wikimediaAutomatic?: boolean;
   semanticEnginePath?: string; semanticModelPath?: string; semanticEnabled?: boolean;
   modelResourcesDir?: string;
   modelStorageDir?: string;
@@ -589,7 +593,7 @@ if (cliMode) {
   const onlineKeyFields = { pexels: 'pexelsKeyEncrypted', pixabay: 'pixabayKeyEncrypted', coverr: 'coverrKeyEncrypted' } as const;
   const online = new OnlineMediaService({
     credentials(source) {
-      if (source === 'wikimedia') return { key: '' };
+      if (source === 'wikimedia') return { key: '', automatic: settings.get('wikimediaAutomatic') === true };
       const encrypted = settings.get(onlineKeyFields[source]);
       const tier = source === 'coverr' ? settings.get('coverrTier') : undefined;
       if (source === 'pexels' && process.env.PEXELS_API_KEY?.trim()) {
@@ -612,7 +616,11 @@ if (cliMode) {
         { name: item.name, type: item.type, minDurationMs, signal });
     }
   });
-  registerOnlineMedia(online, ({ source, key, tier }) => {
+  registerOnlineMedia(online, ({ source, key, tier, automatic }) => {
+    if (source === 'wikimedia') {
+      if (automatic !== undefined) settings.set('wikimediaAutomatic', automatic);
+      return;
+    }
     const field = onlineKeyFields[source];
     if (key !== undefined) {
       try {
@@ -1070,42 +1078,16 @@ if (cliMode) {
       await editPlans.save(resolved);
       emit('selecting', 0.78, '正在从本地素材库选择画面…');
       const recentVisuals = settings.get('recentVisualAssetIds') ?? [];
-      let selected = fillShortLocalVideos(selectBroll(resolved, library, undefined,
-        { avoidAssetIds: recentVisuals, videoOnly: true }), library, { avoidAssetIds: recentVisuals });
       const semantic = semanticPaths().enginePath ? semanticReranker : undefined;
-      if (semantic && selected.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
-        emit('selecting', 0.785, '正在按语义检索本地视频素材…');
-        selected = await selectSemanticBroll(selected, library, semantic,
-          { avoidAssetIds: recentVisuals, videoOnly: true, signal: controller.signal });
-      }
-      selected = fillMatchedLocalImages(selected, library, { avoidAssetIds: recentVisuals });
-      if (selected !== resolved) { resolved = selected; await editPlans.save(resolved); }
-      const selectedUrls = () => resolved.scenes.flatMap(scene => {
-        const asset = scene.visual.assetId ? library.byId(scene.visual.assetId) : undefined;
-        return asset ? [asset.license, ...(asset.additionalLicenses ?? [])].flatMap(license => license.sourceUrl ? [license.sourceUrl] : []) : [];
+      resolved = await selectCompositionMedia(resolved, { database: library, semantic, online }, {
+        avoidAssetIds: recentVisuals,
+        mediaSourcePolicy: resolved.input.mediaSourcePolicy,
+        assetGroupId: resolved.input.assetGroupId,
+        assetGroupMode: resolved.input.assetGroupMode,
+        signal: controller.signal,
+        progress: (fraction, message) => emit('selecting', fraction, message),
+        onUpdate: next => editPlans.save(next)
       });
-      if (resolved.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
-        emit('selecting', 0.80, '正在为本地素材不足的分镜搜索在线画面…');
-        const onlineSelected = await fillOnlineMedia(resolved, online,
-          controller.signal, (fraction, message) => emit('selecting', .80 + .04 * fraction, message), selectedUrls(), { types: ['video'] });
-        if (onlineSelected !== resolved) { resolved = onlineSelected; await editPlans.save(resolved); }
-      }
-      let filled = selectBroll(splitUnfilledScenes(resolved), library, undefined, { avoidAssetIds: recentVisuals });
-      if (semantic && filled.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
-        filled = await selectSemanticBroll(filled, library, semantic,
-          { avoidAssetIds: recentVisuals, signal: controller.signal });
-      }
-      if (filled !== resolved) { resolved = filled; await editPlans.save(resolved); }
-      if (resolved.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
-        const images = await fillOnlineMedia(resolved, online, controller.signal,
-          (fraction, message) => emit('selecting', .84 + .02 * fraction, message), selectedUrls(), { types: ['image'] });
-        if (images !== resolved) { resolved = images; await editPlans.save(resolved); }
-      }
-      if (resolved.scenes.some(scene => scene.visual.type === 'kinetic-text')) {
-        resolved = EditPlanSchema.parse({ ...resolved, revision: resolved.revision + 1,
-          warnings: [...(resolved.warnings ?? []), '部分画面未找到可用素材，已使用动态文字补齐。'].slice(0, 30) });
-        await editPlans.save(resolved);
-      }
       controller.signal.throwIfAborted();
       emit('compiling', 0.88, '正在编译固定模板预览…');
       const previewWorkspace = path.join(projectDir, 'preview', `r${resolved.revision}`);
@@ -1207,11 +1189,52 @@ if (cliMode) {
     }
     return report;
   });
+  ipcMain.handle('library:import-folder', async (event, value: unknown) => {
+    const options = z.object({ groupId: z.string().min(1).optional() }).strict().optional().parse(value);
+    if (options?.groupId) {
+      const group = library.groupById(options.groupId);
+      if (!group?.sourceDir) throw new Error('该素材组没有关联的本地文件夹');
+      return makeImporter().importFolder(group.sourceDir, { groupId: group.id });
+    }
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const dialogOptions = { properties: ['openDirectory' as const], title: '选择要导入的素材文件夹（自动按文件夹成组）' };
+    const result = window ? await dialog.showOpenDialog(window, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return null;
+    return makeImporter().importFolder(selected);
+  });
   ipcMain.handle('library:import-file', (_event, value: unknown) =>
     makeImporter().import(ImportAssetRequestSchema.parse({ filePath: z.string().min(1).parse(value) })));
   ipcMain.handle('library:list', () => library.list(10000));
-  ipcMain.handle('library:search', (_event, query: unknown, type: unknown) => searchAssets(library,
-    SearchAssetsRequestSchema.parse({ query, types: type ? [type] : ['video', 'image', 'audio'], limit: 100 })).map(result => result.asset));
+  ipcMain.handle('library:groups-list', () => library.listGroups());
+  ipcMain.handle('library:group-create', (_event, value: unknown) => {
+    const request = CreateAssetGroupSchema.parse(value);
+    const group = library.createOrGetGroup({ name: request.name });
+    return request.assetIds?.length ? library.addAssetsToGroup(group.id, request.assetIds) : group;
+  });
+  ipcMain.handle('library:group-rename', (_event, value: unknown) => {
+    const request = RenameAssetGroupSchema.parse(value);
+    return library.renameGroup(request.id, request.name);
+  });
+  ipcMain.handle('library:group-delete', (_event, value: unknown) => {
+    library.deleteGroup(z.string().min(1).parse(value));
+  });
+  ipcMain.handle('library:group-members', (_event, value: unknown) => {
+    const request = UpdateAssetGroupMembersSchema.parse(value);
+    return request.mode === 'add'
+      ? library.addAssetsToGroup(request.groupId, request.assetIds)
+      : library.removeAssetsFromGroup(request.groupId, request.assetIds);
+  });
+  ipcMain.handle('library:search', (_event, query: unknown, type: unknown, filterValue: unknown) => {
+    const filter = AssetSearchFilterSchema.optional().parse(filterValue);
+    return searchAssets(library, SearchAssetsRequestSchema.parse({
+      query,
+      types: type ? [type] : ['video', 'image', 'audio'],
+      groupId: filter?.groupId,
+      ungrouped: filter?.ungrouped,
+      limit: 100
+    })).map(result => result.asset);
+  });
   ipcMain.handle('library:tags', (_event, value: unknown) => {
     const request = UpdateTagsSchema.parse(value);
     for (const id of request.ids) {

@@ -4,6 +4,22 @@ export const PEXELS_API_PAGE = 'https://www.pexels.com/api/';
 export const PIXABAY_VIDEO_PAGE = 'https://pixabay.com/videos/';
 
 export const AssetTypeSchema = z.enum(['video', 'image', 'audio']);
+export const MediaSourcePolicySchema = z.enum(['prefer-local', 'local-only']);
+export type MediaSourcePolicy = z.infer<typeof MediaSourcePolicySchema>;
+export const AssetGroupModeSchema = z.enum(['prefer', 'only']);
+export type AssetGroupMode = z.infer<typeof AssetGroupModeSchema>;
+
+export const AssetGroupSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(80),
+  sourceDir: z.string().trim().min(1).optional(),
+  assetCount: z.number().int().nonnegative().default(0),
+  visualCount: z.number().int().nonnegative().default(0),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime()
+}).strict();
+export type AssetGroup = z.infer<typeof AssetGroupSchema>;
+
 export const AssetLicenseSchema = z.object({
   status: z.enum(['user-owned', 'licensed', 'unknown']),
   source: z.string().trim().min(1),
@@ -27,6 +43,7 @@ export const MediaAssetSchema = z.object({
   tags: z.array(z.string().trim().min(1)),
   autoTags: z.array(z.string()).default([]),
   manualTags: z.array(z.string()).default([]),
+  groupIds: z.array(z.string().min(1)).optional(),
   transcript: z.string().default(''),
   license: AssetLicenseSchema,
   additionalLicenses: z.array(AssetLicenseSchema).optional(),
@@ -44,6 +61,8 @@ export const SearchAssetsRequestSchema = z.object({
   orientation: z.enum(['portrait', 'landscape', 'square']).optional(),
   types: z.array(AssetTypeSchema).max(3).default(['video', 'image']),
   avoidAssetIds: z.array(z.string()).max(100).default([]),
+  groupId: z.string().min(1).optional(),
+  ungrouped: z.boolean().optional(),
   minDurationMs: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(100).default(20)
 }).strict();
@@ -95,6 +114,38 @@ export function isOnlineSource(source: string): source is OnlineSource {
   return OnlineSourceSchema.safeParse(source).success;
 }
 export interface ImportReport { assets: MediaAsset[]; errors: Array<{ name: string; message: string }> }
+export interface FolderImportReport extends ImportReport {
+  group: AssetGroup;
+  addedCount: number;
+  existingCount: number;
+  skippedCount: number;
+  truncated: boolean;
+}
+
+export const CreateAssetGroupSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  assetIds: z.array(z.string().min(1)).max(1000).optional()
+}).strict();
+export type CreateAssetGroupRequest = z.input<typeof CreateAssetGroupSchema>;
+
+export const RenameAssetGroupSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(80)
+}).strict();
+export type RenameAssetGroupRequest = z.input<typeof RenameAssetGroupSchema>;
+
+export const UpdateAssetGroupMembersSchema = z.object({
+  groupId: z.string().min(1),
+  assetIds: z.array(z.string().min(1)).min(1).max(1000),
+  mode: z.enum(['add', 'remove'])
+}).strict();
+export type UpdateAssetGroupMembersRequest = z.input<typeof UpdateAssetGroupMembersSchema>;
+
+export const AssetSearchFilterSchema = z.object({
+  groupId: z.string().min(1).optional(),
+  ungrouped: z.boolean().optional()
+}).strict();
+export type AssetSearchFilter = z.input<typeof AssetSearchFilterSchema>;
 
 export const MusicSearchSchema = z.object({
   query: z.string().trim().min(1).max(150),
@@ -111,6 +162,13 @@ export interface OnlineMusic {
 export interface MusicSearchResult { items: OnlineMusic[]; query: string; page: number; pageCount: number }
 
 export const ConfigureOnlineSourceSchema = z.object({
-  source: OnlineSourceSchema.exclude(['wikimedia']), key: z.string().trim().max(300).optional(), tier: CoverrTierSchema.optional()
-}).strict();
+  source: OnlineSourceSchema,
+  key: z.string().trim().max(300).optional(),
+  tier: CoverrTierSchema.optional(),
+  automatic: z.boolean().optional()
+}).strict().superRefine((value, context) => {
+  if (value.source === 'wikimedia' && (value.key !== undefined || value.tier !== undefined)) {
+    context.addIssue({ code: 'custom', message: 'Wikimedia Commons 不需要 API Key 或档位配置' });
+  }
+});
 export type ConfigureOnlineSource = z.input<typeof ConfigureOnlineSourceSchema>;

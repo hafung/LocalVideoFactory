@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { Download, FolderOpen, Search, Tags, WandSparkles, Trash2, ExternalLink, Check } from 'lucide-react';
-import { isOnlineSource, onlineSourceInfo, PIXABAY_VIDEO_PAGE, type MediaAsset, type OnlineSearchResult } from '../shared/library';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Search, Tags, Trash2, WandSparkles } from 'lucide-react';
+import { isOnlineSource, onlineSourceInfo, PIXABAY_VIDEO_PAGE, type AssetGroup, type MediaAsset, type OnlineSearchResult } from '../shared/library';
 import { OnlineCredits, OnlineSourceBanner, onlineOperation, useOnlineSources } from './OnlineMedia';
 import { MusicPanel } from './MusicPanel';
 
@@ -11,13 +11,22 @@ const assetTypeLabels: Record<MediaAsset['type'], string> = { video: '视频', i
 
 type TagEditorLocation = 'card' | 'preview';
 
-export function LibraryPanel({ changed, initialType, initialTab = 'local', useBgm, onOnlineSettings }: {
-  changed: () => Promise<void>; initialType?: MediaAsset['type']; initialTab?: 'local' | 'online'; useBgm?: (asset: MediaAsset) => void; onOnlineSettings: () => void;
+export function LibraryPanel({ changed, initialType, initialTab = 'local', useBgm, onOnlineSettings, activeGroupId, onUseGroup }: {
+  changed: () => Promise<void>; initialType?: MediaAsset['type']; initialTab?: 'local' | 'online';
+  useBgm?: (asset: MediaAsset) => void; onOnlineSettings: () => void;
+  activeGroupId?: string; onUseGroup?: (groupId: string) => void;
 }) {
   const [tab, setTab] = useState<'local' | 'online' | 'music'>(initialTab);
   const [query, setQuery] = useState('');
   const [type, setType] = useState<'' | MediaAsset['type']>(initialType ?? '');
   const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [groups, setGroups] = useState<AssetGroup[]>([]);
+  const [groupFilter, setGroupFilter] = useState<'all' | 'ungrouped' | string>('all');
+  const [renamingGroupId, setRenamingGroupId] = useState<string>();
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string>();
+  const [assignGroupId, setAssignGroupId] = useState<string>('__new__');
+  const [newGroupName, setNewGroupName] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [batchTags, setBatchTags] = useState('');
   const [tagEditor, setTagEditor] = useState<{ id: string; location: TagEditorLocation }>();
@@ -29,6 +38,8 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [previewId, setPreviewId] = useState<string>();
   const preview = assets.find(asset => asset.id === previewId);
+  const groupById = useMemo(() => new Map(groups.map(group => [group.id, group])), [groups]);
+  const activeGroup = groupFilter !== 'all' && groupFilter !== 'ungrouped' ? groupById.get(groupFilter) : undefined;
   const { sources } = useOnlineSources(tab === 'online');
   const [onlineType, setOnlineType] = useState<'video' | 'image'>('video');
   const [orientation, setOrientation] = useState<'' | 'portrait' | 'landscape' | 'square'>('');
@@ -41,11 +52,36 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
   useEffect(() => () => onlineController.current?.abort(), []);
   useEffect(() => {
     let active = true;
-    const timer = setTimeout(() => { void api().searchAssets(query, type || undefined).then(items => {
-      if (active) setAssets(items);
-    }).catch(error => { if (active) setError(messageOf(error)); }); }, 180);
+    void api().listAssetGroups?.().then(items => {
+      if (!active || !items) return;
+      setGroups(items);
+      if (groupFilter !== 'all' && groupFilter !== 'ungrouped' && !items.some(group => group.id === groupFilter)) {
+        setGroupFilter('all');
+      }
+      setAssignGroupId(current => {
+        if (current === '__new__') return items.length ? items[0].id : '__new__';
+        return items.some(group => group.id === current) ? current : (items[0]?.id ?? '__new__');
+      });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [revision]);
+  useEffect(() => {
+    let active = true;
+    const filter = groupFilter === 'ungrouped'
+      ? { ungrouped: true }
+      : groupFilter !== 'all'
+        ? { groupId: groupFilter }
+        : undefined;
+    const timer = setTimeout(() => {
+      const request = filter
+        ? api().searchAssets(query, type || undefined, filter)
+        : api().searchAssets(query, type || undefined);
+      void request.then(items => {
+        if (active) setAssets(items);
+      }).catch(error => { if (active) setError(messageOf(error)); });
+    }, 180);
     return () => { active = false; clearTimeout(timer); };
-  }, [query, type, revision]);
+  }, [query, type, groupFilter, revision]);
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label); setError(''); setNotice('');
     try { await action(); } catch (error) { setError(messageOf(error)); }
@@ -61,6 +97,73 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         setNotice(`已导入 ${report.assets.length} 个素材${report.errors.length ? `，${report.errors.length} 个失败` : ''}`);
       }
       if (report.errors.length) setError(report.errors.map(item => `${item.name}：${item.message}`).join('\n'));
+    });
+  }
+  async function importFolder(syncGroupId?: string) {
+    await run(syncGroupId ? '正在同步文件夹素材…' : '正在扫描并导入文件夹…', async () => {
+      const report = await api().importAssetFolder?.(syncGroupId ? { groupId: syncGroupId } : undefined);
+      if (!report) return;
+      if (tab === 'online') { setTab('local'); setType(''); setQuery(''); }
+      selectAssets([]);
+      setGroupFilter(report.group.id);
+      await refresh();
+      const parts = [
+        report.addedCount ? `新增 ${report.addedCount} 个` : '',
+        report.existingCount ? `关联已有 ${report.existingCount} 个` : '',
+        report.errors.length ? `${report.errors.length} 个失败` : '',
+        report.truncated ? '已达单次 1000 个上限' : ''
+      ].filter(Boolean);
+      setNotice(`素材组「${report.group.name}」已更新${parts.length ? `：${parts.join('，')}` : '（无新增媒体）'}`);
+      if (report.errors.length) setError(report.errors.map(item => `${item.name}：${item.message}`).join('\n'));
+    });
+  }
+  async function saveGroupRename(groupId: string) {
+    const nextName = renameDraft.trim();
+    if (!nextName || busy) return;
+    await run('正在重命名素材组…', async () => {
+      await api().renameAssetGroup?.({ id: groupId, name: nextName });
+      setRenamingGroupId(undefined);
+      setRenameDraft('');
+      await refresh();
+      setNotice(`已重命名为「${nextName}」`);
+    });
+  }
+  async function removeGroup(groupId: string) {
+    await run('正在删除素材组…', async () => {
+      await api().deleteAssetGroup?.(groupId);
+      setConfirmDeleteGroupId(undefined);
+      if (groupFilter === groupId) setGroupFilter('all');
+      await refresh();
+      setNotice('已删除素材组（原有素材均保留在素材库中）');
+    });
+  }
+  async function assignSelectedToGroup() {
+    if (busy || !selected.length) return;
+    if (assignGroupId === '__new__') {
+      const name = newGroupName.trim();
+      if (!name) return;
+      await run('正在创建素材组…', async () => {
+        const group = await api().createAssetGroup?.({ name, assetIds: selected });
+        setNewGroupName('');
+        if (group) setAssignGroupId(group.id);
+        await refresh();
+        setNotice(`已创建素材组「${name}」并归入 ${selected.length} 条素材`);
+      });
+      return;
+    }
+    await run('正在归入素材组…', async () => {
+      const group = await api().updateAssetGroupMembers?.({ groupId: assignGroupId, assetIds: selected, mode: 'add' });
+      await refresh();
+      setNotice(`已将 ${selected.length} 条素材归入「${group?.name ?? '素材组'}」`);
+    });
+  }
+  async function removeSelectedFromCurrentGroup() {
+    if (busy || !selected.length || !activeGroup) return;
+    await run('正在移出当前分组…', async () => {
+      await api().updateAssetGroupMembers?.({ groupId: activeGroup.id, assetIds: selected, mode: 'remove' });
+      selectAssets([]);
+      await refresh();
+      setNotice(`已从「${activeGroup.name}」移出所选素材（素材仍保留在素材库中）`);
     });
   }
   async function runOnline(label: string, action: (signal: AbortSignal) => Promise<void>) {
@@ -134,20 +237,75 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
   }
 
   return <div className="library-panel">
-    <div className="library-tabs" role="group" aria-label="素材来源">
-      <button aria-pressed={tab === 'local'} disabled={!!busy} onClick={() => switchTab('local')}>本地素材</button>
-      <button aria-pressed={tab === 'online'} disabled={!!busy} onClick={() => switchTab('online')}>在线素材</button>
-      <button aria-pressed={tab === 'music'} disabled={!!busy} onClick={() => switchTab('music')}>免费音乐</button>
+    <div className="library-topbar">
+      <div className="library-tabs" role="group" aria-label="素材来源">
+        <button aria-pressed={tab === 'local'} disabled={!!busy} onClick={() => switchTab('local')}>本地素材</button>
+        <button aria-pressed={tab === 'online'} disabled={!!busy} onClick={() => switchTab('online')}>在线素材</button>
+        <button aria-pressed={tab === 'music'} disabled={!!busy} onClick={() => switchTab('music')}>免费音乐</button>
+      </div>
+      <div className={`library-feedback ${busy ? 'is-busy' : ''}`} aria-live="polite">
+        {busy && <span className="library-spinner" aria-hidden="true"/>}
+        <span>{busy || notice}</span>
+      </div>
     </div>
-    <div className="library-feedback" aria-live="polite">{busy || notice}</div>
     {error && <p className="library-error" role="alert">{error}</p>}
     {tab === 'local' ? <>
       <div className="library-toolbar">
         <label className="library-search"><Search size={16} aria-hidden="true"/><input aria-label="搜索本地素材" placeholder="搜索名称、标签（支持中英文）" value={query} onChange={event => { setQuery(event.target.value); selectAssets([]); setTagEditor(undefined); }}/></label>
         <select aria-label="素材类型" value={type} onChange={event => { setType(event.target.value as typeof type); selectAssets([]); setTagEditor(undefined); }}><option value="">全部类型</option><option value="video">视频</option><option value="image">图片</option><option value="audio">音频</option></select>
+        {Boolean(api().importAssetFolder) && <button disabled={!!busy} onClick={() => void importFolder()}><FolderPlus size={15} aria-hidden="true"/> 导入文件夹</button>}
         <button className="library-primary-btn" disabled={!!busy} onClick={() => void importMedia(type || undefined)}><FolderOpen size={15} aria-hidden="true"/> 批量导入</button>
       </div>
-      <p className="library-hint">自动标签来自文件名、目录、媒体属性与中英文词库；不会将本地媒体上传。原文件请保留在原位置。</p>
+      {groups.length > 0 && <div className="library-groups" role="group" aria-label="素材组筛选">
+        <button type="button" className="library-group-pill" aria-pressed={groupFilter === 'all'} disabled={!!busy}
+          onClick={() => { setGroupFilter('all'); selectAssets([]); setConfirmDeleteGroupId(undefined); setRenamingGroupId(undefined); }}>全部素材</button>
+        <button type="button" className="library-group-pill" aria-pressed={groupFilter === 'ungrouped'} disabled={!!busy}
+          onClick={() => { setGroupFilter('ungrouped'); selectAssets([]); setConfirmDeleteGroupId(undefined); setRenamingGroupId(undefined); }}>未分组</button>
+        {groups.map(group => <button type="button" key={group.id} className="library-group-pill" aria-pressed={groupFilter === group.id}
+          disabled={!!busy} title={group.sourceDir ?? group.name}
+          onClick={() => { setGroupFilter(group.id); selectAssets([]); setConfirmDeleteGroupId(undefined); setRenamingGroupId(undefined); }}>
+          <Folder size={13} aria-hidden="true"/><span>{group.name}</span><em>{group.assetCount}</em>
+        </button>)}
+      </div>}
+      {activeGroup && <div className="library-group-bar">
+        {renamingGroupId === activeGroup.id ? <form className="library-group-rename" onKeyDown={event => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          event.stopPropagation();
+          setRenamingGroupId(undefined);
+        }} onSubmit={event => { event.preventDefault(); void saveGroupRename(activeGroup.id); }}>
+          <input autoFocus maxLength={80} value={renameDraft} disabled={!!busy} aria-label="素材组名称"
+            onChange={event => setRenameDraft(event.target.value)} placeholder="输入新的素材组名称"/>
+          <button type="submit" className="library-primary-btn" disabled={!!busy || !renameDraft.trim()}>保存</button>
+          <button type="button" disabled={!!busy} onClick={() => setRenamingGroupId(undefined)}>取消</button>
+        </form> : <>
+          <div className="library-group-info">
+            <strong title={activeGroup.sourceDir ?? activeGroup.name}>{activeGroup.name}</strong>
+            <span>{activeGroup.assetCount} 个素材 · {activeGroup.visualCount} 个可用画面</span>
+          </div>
+          <div className="library-group-actions">
+            {onUseGroup && <button type="button" className={activeGroupId === activeGroup.id ? 'library-group-active-btn' : undefined}
+              disabled={!!busy || activeGroupId === activeGroup.id}
+              onClick={() => { onUseGroup(activeGroup.id); setNotice(`已将「${activeGroup.name}」设为当前成片素材组`); }}>
+              <Check size={13} aria-hidden="true"/> {activeGroupId === activeGroup.id ? '当前成片已选用' : '用于当前成片'}
+            </button>}
+            {activeGroup.sourceDir && <button type="button" disabled={!!busy} onClick={() => void importFolder(activeGroup.id)}>
+              <RefreshCw size={13} aria-hidden="true"/> 同步文件夹
+            </button>}
+            <button type="button" disabled={!!busy} onClick={() => { setRenamingGroupId(activeGroup.id); setRenameDraft(activeGroup.name); setConfirmDeleteGroupId(undefined); }}>
+              <Pencil size={13} aria-hidden="true"/> 重命名
+            </button>
+            <button type="button" className="library-danger-btn" disabled={!!busy} onClick={() => setConfirmDeleteGroupId(activeGroup.id)}>
+              <Trash2 size={13} aria-hidden="true"/> 删除分组
+            </button>
+          </div>
+        </>}
+        {confirmDeleteGroupId === activeGroup.id && <div className="library-confirm">
+          <span>删除素材组「{activeGroup.name}」？仅移除分组标签，所有素材与本地原文件都会保留。</span>
+          <button type="button" className="library-danger-btn" disabled={!!busy} onClick={() => void removeGroup(activeGroup.id)}>确认删除</button>
+          <button type="button" disabled={!!busy} onClick={() => setConfirmDeleteGroupId(undefined)}>取消</button>
+        </div>}
+      </div>}
+      <p className="library-hint">自动标签来自文件名、目录、媒体属性与中英文词库；支持按文件夹导入并自动成组。原文件请保留在原位置。</p>
       <div className="library-selection"><label><input type="checkbox" disabled={!!busy || !assets.length}
         checked={assets.length > 0 && assets.every(asset => selected.includes(asset.id))}
         onChange={event => selectAssets(event.target.checked ? assets.map(asset => asset.id) : [])}/> 选择当前结果</label>
@@ -160,6 +318,23 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
           <label>批量追加标签<input value={batchTags} disabled={!!busy} maxLength={1000}
             onChange={event => setBatchTags(event.target.value)} placeholder="用逗号分隔，例如：城市，夜景"/></label>
           <button type="submit" disabled={!!busy || !splitTags(batchTags).length}>为 {selected.length} 条追加</button>
+        </form>}
+        {Boolean(api().createAssetGroup) && <form className="library-batch-group" onSubmit={event => {
+          event.preventDefault();
+          void assignSelectedToGroup();
+        }}>
+          <label>归入素材组
+            <select aria-label="选择目标素材组" value={assignGroupId} disabled={!!busy} onChange={event => setAssignGroupId(event.target.value)}>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+              <option value="__new__">+ 新建素材组…</option>
+            </select>
+          </label>
+          {assignGroupId === '__new__' && <input value={newGroupName} maxLength={80} disabled={!!busy} aria-label="新素材组名称"
+            onChange={event => setNewGroupName(event.target.value)} placeholder="输入新素材组名称，例如：产品实拍"/>}
+          <button type="submit" disabled={!!busy || (assignGroupId === '__new__' && !newGroupName.trim())}>
+            {assignGroupId === '__new__' ? `新建并归入 ${selected.length} 条` : `归入 ${selected.length} 条`}
+          </button>
+          {activeGroup && <button type="button" disabled={!!busy} onClick={() => void removeSelectedFromCurrentGroup()}>移出当前分组</button>}
         </form>}
         <div className="library-toolbar">
           <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={15} aria-hidden="true"/> 重新自动标记</button>
@@ -193,7 +368,13 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         <div className="asset-body">
           <b title={asset.name}>{asset.name}</b>
           <small className="asset-meta">
-            {[asset.width ? `${asset.width} × ${asset.height}` : '', isOnlineSource(asset.license.source) ? onlineSourceInfo[asset.license.source].name : asset.license.source === 'openverse' ? `Openverse · ${asset.license.author}` : '用户导入'].filter(Boolean).join(' · ')}
+            {[
+              asset.width ? `${asset.width} × ${asset.height}` : '',
+              isOnlineSource(asset.license.source) ? onlineSourceInfo[asset.license.source].name : asset.license.source === 'openverse' ? `Openverse · ${asset.license.author}` : '用户导入',
+              ...(groupFilter === 'all' && asset.groupIds?.length
+                ? [asset.groupIds.map(id => groupById.get(id)?.name).filter(Boolean).slice(0, 2).join(' / ')]
+                : [])
+            ].filter(Boolean).join(' · ')}
           </small>
           <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : undefined}>{tag}</span>)}</div>
           {asset.license.source === 'openverse' && <details className="music-credits"><summary>许可与署名</summary><p>{asset.license.note}</p>

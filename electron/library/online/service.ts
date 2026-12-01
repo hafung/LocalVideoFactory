@@ -12,7 +12,7 @@ import { OnlineFailure, OnlineTransport, safeFailure } from './transport.js';
 import { wikimediaAdapter } from './wikimedia.js';
 
 export interface SourceCredentials {
-  key: string; storedKey?: boolean; unavailable?: boolean; tier?: CoverrTier;
+  key: string; storedKey?: boolean; unavailable?: boolean; tier?: CoverrTier; automatic?: boolean;
 }
 interface SourceState {
   cooldown: number; mediaCooldown: number; invalid: boolean; queue: Promise<void>; nextRequest: number;
@@ -78,6 +78,10 @@ export class OnlineMediaService {
 
   credentialsChanged(source: OnlineSource) { this.context(source).state.invalid = false; }
 
+  private isAutomatic(adapter: OnlineAdapter, access: ProviderAccess, credentials: SourceCredentials): boolean {
+    return adapter.automatic(access) && credentials.automatic !== false;
+  }
+
   status(): OnlineSourceStatus[] {
     return onlineSources.map(source => {
       const credentials = this.options.credentials(source);
@@ -86,7 +90,7 @@ export class OnlineMediaService {
       const waitUntil = Math.max(state.cooldown, state.mediaCooldown);
       const retryAt = waitUntil > this.now() ? waitUntil : undefined;
       return { source, types: adapter.types, configured, storedKey: Boolean(credentials.storedKey),
-        automatic: adapter.automatic(access), tier: source === 'coverr' ? access.tier : undefined, retryAt,
+        automatic: this.isAutomatic(adapter, access, credentials), tier: source === 'coverr' ? access.tier : undefined, retryAt,
         state: credentials.unavailable ? 'unavailable' : !configured ? 'missing' : state.invalid ? 'invalid' : retryAt ? 'cooldown' : 'ready' };
     });
   }
@@ -168,7 +172,7 @@ export class OnlineMediaService {
       const credentials = this.options.credentials(name);
       const source = this.context(name, credentials);
       if ((!source.access.key && name !== 'wikimedia') || credentials.unavailable ||
-          (options.automatic && !source.adapter.automatic(source.access))) continue;
+          (options.automatic && !this.isAutomatic(source.adapter, source.access, credentials))) continue;
       for (const type of new Set(request.types)) {
         if (!source.adapter.types.includes(type)) continue;
         const query = source.adapter.query(request.query);

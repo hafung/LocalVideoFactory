@@ -79,6 +79,8 @@ export async function listSceneCandidates(plan: EditPlan, sceneId: string, datab
   const initialIntent = sceneSearchIntent(plan, scene, options.query);
   const additional = options.query ? [] : targets.slice(1).flatMap(item => item.visual.intent.keywords);
   const intent = additional.length ? { ...initialIntent, query: [...new Set([initialIntent.query, ...additional].filter(Boolean))].join(' ').slice(0, 150) } : initialIntent;
+  const activeGroupIds = plan.input.assetGroupId ? database.groupAssetIds(plan.input.assetGroupId) : undefined;
+  const inActiveGroup = (asset: MediaAsset) => Boolean(activeGroupIds?.has(asset.id));
   const ranked = intent.query ? searchAssets(database, SearchAssetsRequestSchema.parse({
     query: intent.query, types: ['video', 'image'], orientation: scene.visual.intent.orientation,
     minDurationMs: duration, limit: 100
@@ -92,15 +94,21 @@ export async function listSceneCandidates(plan: EditPlan, sceneId: string, datab
     catch { semanticError = true; }
   }
   const remaining = inventory.filter(asset => !relatedIds.has(asset.id));
-  remaining.sort((left, right) => (semanticScores.get(right.id) ?? -1) - (semanticScores.get(left.id) ?? -1));
-  const ordered = [...ranked.map(item => item.asset), ...remaining];
+  remaining.sort((left, right) => Number(inActiveGroup(right)) - Number(inActiveGroup(left)) ||
+    (semanticScores.get(right.id) ?? -1) - (semanticScores.get(left.id) ?? -1));
+  const rankedAssets = ranked.map(item => item.asset);
+  const ordered = activeGroupIds?.size
+    ? [...rankedAssets.filter(inActiveGroup), ...remaining.filter(inActiveGroup),
+        ...rankedAssets.filter(asset => !inActiveGroup(asset)), ...remaining.filter(asset => !inActiveGroup(asset))]
+    : [...rankedAssets, ...remaining];
   const candidates: SceneCandidate[] = [];
   for (const asset of ordered.slice(0, 30)) {
+    const groupReason = inActiveGroup(asset) ? ['来自当前素材组'] : [];
     if (asset.type === 'image') {
       if (targets.length === 1 && scene.visual.assetId === asset.id) continue;
       candidates.push({ choice: { type: 'asset', assetId: asset.id, throughSceneId: options.throughSceneId }, asset,
         match: relatedIds.has(asset.id) ? 'related' : semanticScores.has(asset.id) ? 'semantic' : 'fill',
-        reasons: relatedIds.has(asset.id) ? ['关键词匹配'] : semanticScores.has(asset.id) ? ['素材文字语义排序'] : ['按画幅与素材类型填充'] });
+        reasons: [...groupReason, relatedIds.has(asset.id) ? '关键词匹配' : semanticScores.has(asset.id) ? '素材文字语义排序' : '按画幅与素材类型填充'] });
       continue;
     }
     const currentVideo = targets.some(target => isCurrentVideo(plan, target, asset));
@@ -120,7 +128,7 @@ export async function listSceneCandidates(plan: EditPlan, sceneId: string, datab
     for (const start of available.slice(0, currentVideo ? 4 : 2)) {
       candidates.push({ choice: { type: 'asset', assetId: asset.id, sourceInMs: start, throughSceneId: options.throughSceneId }, asset,
         sourceOutMs: start + duration, match: currentVideo ? 'alternate' : relatedIds.has(asset.id) ? 'related' : semanticScores.has(asset.id) ? 'semantic' : 'fill',
-        reasons: [currentVideo ? '同一视频的其他时间段' : relatedIds.has(asset.id) ? '关键词匹配' : semanticScores.has(asset.id) ? '素材文字语义排序' : '按画幅与时长填充',
+        reasons: [...groupReason, currentVideo ? '同一视频的其他时间段' : relatedIds.has(asset.id) ? '关键词匹配' : semanticScores.has(asset.id) ? '素材文字语义排序' : '按画幅与时长填充',
           asset.width && asset.height && (scene.visual.intent.orientation === 'landscape' ? asset.width > asset.height :
             scene.visual.intent.orientation === 'portrait' ? asset.height > asset.width : Math.abs(asset.width - asset.height) < asset.width * 0.15) ? '画幅接近' : '可能需要裁切'] });
     }
