@@ -131,11 +131,20 @@ export class AssetImporter {
       if (duplicate) return reuse(duplicate);
       const name = online?.name || path.basename(input.filePath);
       const generated = automaticTags({ ...metadata, filePath: input.filePath, name: online?.name, type, transcript: '', license: input.license });
-      const autoTags = online ? [...new Set([...generated, ...input.tags])] : generated;
+      const cachedVision = type === 'audio' ? undefined : this.database.visionByFingerprint(hash);
+      const autoTags = [...new Set([
+        ...(online ? [...generated, ...input.tags] : generated),
+        ...(cachedVision?.tags ?? [])
+      ])].slice(0, 100);
       const asset = this.database.upsert(MediaAssetSchema.parse({
         id, filePath: path.resolve(input.filePath), fingerprint: hash, type, name, durationMs: metadata.durationMs,
         width: metadata.width, height: metadata.height, fps: metadata.fps, hasAudio: metadata.hasAudio, thumbnailPath,
         tags: [...new Set([...input.tags, ...autoTags])], autoTags, manualTags: online ? [] : input.tags,
+        ...(cachedVision ? {
+          visualDescription: cachedVision.description,
+          visualTags: cachedVision.tags,
+          visionAnalyzedAt: cachedVision.analyzedAt
+        } : {}),
         transcript: '', license: input.license, createdAt: new Date().toISOString()
       }));
       saved = true;

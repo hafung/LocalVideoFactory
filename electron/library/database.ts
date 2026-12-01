@@ -18,6 +18,14 @@ interface AssetGroupRow {
   created_at: string; updated_at: string;
 }
 
+export interface CachedVisionRecord {
+  fingerprint: string;
+  description: string;
+  tags: string[];
+  modelId: string;
+  analyzedAt: string;
+}
+
 function fromRow(row: AssetRow, groupIds?: string[]): MediaAsset {
   return MediaAssetSchema.parse({
     id: row.id, filePath: row.file_path, fingerprint: row.fingerprint, type: row.type, name: row.name,
@@ -108,6 +116,19 @@ export class LibraryDatabase {
         );
         CREATE INDEX IF NOT EXISTS asset_group_members_asset_idx ON asset_group_members(asset_id);
         PRAGMA user_version=4;
+      `);
+    }
+    const postV4 = (this.sqlite.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version ?? 0;
+    if (postV4 < 5) {
+      this.sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS asset_vision_cache (
+          fingerprint TEXT PRIMARY KEY,
+          description TEXT NOT NULL,
+          tags_json TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          analyzed_at TEXT NOT NULL
+        );
+        PRAGMA user_version=5;
       `);
     }
   }
@@ -297,10 +318,22 @@ export class LibraryDatabase {
         JSON.stringify(asset.license), asset.createdAt
       );
       this.sqlite.prepare('UPDATE assets SET metadata_json=? WHERE id=?').run(
-        JSON.stringify({ autoTags: asset.autoTags, manualTags: asset.manualTags, additionalLicenses: asset.additionalLicenses }), asset.id);
+        JSON.stringify({
+          autoTags: asset.autoTags,
+          manualTags: asset.manualTags,
+          additionalLicenses: asset.additionalLicenses,
+          visualDescription: asset.visualDescription,
+          visualTags: asset.visualTags,
+          visionAnalyzedAt: asset.visionAnalyzedAt
+        }), asset.id);
       this.sqlite.prepare('DELETE FROM asset_fts WHERE asset_id=?').run(asset.id);
       this.sqlite.prepare('INSERT INTO asset_fts(asset_id,name,tags,transcript) VALUES(?,?,?,?)')
-        .run(asset.id, indexSearchText(asset.name), indexSearchText(asset.tags.join(' ')), indexSearchText(asset.transcript));
+        .run(
+          asset.id,
+          indexSearchText(asset.name),
+          indexSearchText(asset.tags.join(' ')),
+          indexSearchText([asset.transcript, asset.visualDescription].filter(Boolean).join(' '))
+        );
       this.sqlite.exec('COMMIT');
       return asset;
     } catch (error) {
@@ -338,6 +371,60 @@ export class LibraryDatabase {
       .all(query, limit) as unknown as Array<AssetRow & { rank: number }>;
     const hydrated = this.hydrateRows(rows);
     return rows.map((row, index) => ({ asset: hydrated[index], bm25: row.rank }));
+  }
+
+  visionByFingerprint(fingerprint: string): CachedVisionRecord | undefined {
+    const row = this.sqlite.prepare(
+      'SELECT fingerprint, description, tags_json, model_id, analyzed_at FROM asset_vision_cache WHERE fingerprint=?'
+    ).get(fingerprint) as {
+      fingerprint: string; description: string; tags_json: string; model_id: string; analyzed_at: string;
+    } | undefined;
+    if (!row) return undefined;
+    return {
+      fingerprint: row.fingerprint,
+      description: row.description,
+      tags: JSON.parse(row.tags_json) as string[],
+      modelId: row.model_id,
+      analyzedAt: row.analyzed_at
+    };
+  }
+
+  saveVisionCache(input: {
+    fingerprint: string; description: string; tags: string[]; modelId: string; analyzedAt?: string;
+  }): CachedVisionRecord {
+    const analyzedAt = input.analyzedAt ?? new Date().toISOString();
+    const tags = [...new Set(input.tags.map(tag => tag.trim()).filter(Boolean))].slice(0, 20);
+    const description = input.description.trim().slice(0, 600);
+    this.sqlite.prepare(`
+      INSERT INTO asset_vision_cache (fingerprint, description, tags_json, model_id, analyzed_at)
+      VALUES (?,?,?,?,?)
+      ON CONFLICT(fingerprint) DO UPDATE SET
+        description=excluded.description,
+        tags_json=excluded.tags_json,
+        model_id=excluded.model_id,
+        analyzed_at=excluded.analyzed_at
+    `).run(input.fingerprint, description, JSON.stringify(tags), input.modelId, analyzedAt);
+    return { fingerprint: input.fingerprint, description, tags, modelId: input.modelId, analyzedAt };
+  }
+
+  applyVisionToAsset(assetId: string, analysis: {
+    description: string; tags: string[]; modelId: string; analyzedAt?: string;
+  }): MediaAsset | undefined {
+    const existing = this.byId(assetId);
+    if (!existing) return undefined;
+    const saved = this.saveVisionCache({ fingerprint: existing.fingerprint, ...analysis });
+    const previousVisual = new Set(existing.visualTags ?? []);
+    const baseAuto = existing.autoTags.filter(tag => !previousVisual.has(tag));
+    const autoTags = [...new Set([...baseAuto, ...saved.tags])].slice(0, 100);
+    const tags = [...new Set([...autoTags, ...existing.manualTags])];
+    return this.upsert({
+      ...existing,
+      autoTags,
+      tags,
+      visualDescription: saved.description,
+      visualTags: saved.tags,
+      visionAnalyzedAt: saved.analyzedAt
+    });
   }
 
   close(): void { this.sqlite.close(); }

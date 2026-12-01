@@ -67,6 +67,33 @@ export interface ExternalTtsTestResult {
   models: string[];
 }
 
+export interface ExternalLlmStatus {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  visionModel: string;
+  visionEnabled: boolean;
+  autoTagOnFolderImport: boolean;
+  hasApiKey: boolean;
+}
+
+export interface ExternalLlmConfigInput {
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  visionModel?: string;
+  visionEnabled: boolean;
+  autoTagOnFolderImport?: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface ExternalLlmTestResult {
+  ok: boolean;
+  message: string;
+  models: string[];
+}
+
 export interface ProgressEvent {
   phase: 'preparing' | 'encoding' | 'generating' | 'composing' | 'complete' | 'error';
   progress?: number;
@@ -112,6 +139,9 @@ export interface VoxWeaveApi {
   externalTtsStatus(): Promise<ExternalTtsStatus>;
   configureExternalTts(config: ExternalTtsConfigInput): Promise<ExternalTtsStatus>;
   testExternalTts(config: ExternalTtsConfigInput): Promise<ExternalTtsTestResult>;
+  externalLlmStatus(): Promise<ExternalLlmStatus>;
+  configureExternalLlm(config: ExternalLlmConfigInput): Promise<ExternalLlmStatus>;
+  testExternalLlm(config: ExternalLlmConfigInput): Promise<ExternalLlmTestResult>;
   getStatus(): Promise<EngineStatus>;
   configure(config: { enginePath?: string; modelDir?: string }): Promise<EngineStatus>;
   semanticStatus(): Promise<{ enginePath: string; modelPath: string; configured: boolean }>;
@@ -144,6 +174,10 @@ export interface VoxWeaveApi {
   searchAssets(query: string, type?: MediaAsset['type'], filter?: AssetSearchFilter): Promise<MediaAsset[]>;
   updateAssetTags(ids: string[], tags: string[], mode: 'replace' | 'append'): Promise<void>;
   autoTagAssets(ids: string[]): Promise<void>;
+  visionTagAssets(request: VisionTagRequest): Promise<VisionTaggingProgress>;
+  cancelVisionTagging(): Promise<void>;
+  visionTaggingStatus(): Promise<VisionTaggingProgress>;
+  onVisionTaggingProgress(listener: (progress: VisionTaggingProgress) => void): () => void;
   removeAssets(ids: string[]): Promise<void>;
   onlineSourceStatus(): Promise<OnlineSourceStatus[]>;
   configureOnlineSource(value: ConfigureOnlineSource): Promise<OnlineSourceStatus[]>;
@@ -170,7 +204,7 @@ import type { DraftPlanRequest, EditPlan } from './edit-plan.js';
 import type {
   AssetGroup, AssetSearchFilter, ConfigureOnlineSource, CreateAssetGroupRequest, FolderImportReport,
   ImportReport, MediaAsset, OnlineDownloadResult, OnlineSearchRequest, OnlineSearchResult, OnlineSourceStatus,
-  RenameAssetGroupRequest, UpdateAssetGroupMembersRequest
+  RenameAssetGroupRequest, UpdateAssetGroupMembersRequest, VisionTagRequest, VisionTaggingProgress
 } from './library.js';
 import type { SceneCandidateResult, SceneChoice } from './scene-candidates.js';
 export interface ExportProgress {

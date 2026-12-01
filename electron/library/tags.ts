@@ -31,5 +31,9 @@ export function automaticTags(asset: Pick<MediaAsset, 'filePath' | 'type' | 'wid
 }
 
 export function refreshedAutomaticTags(asset: MediaAsset): string[] {
-  return [...new Set([...automaticTags(asset), ...(fromOnline(asset.license.source) ? cleanAutomaticTags(asset.autoTags) : [])])];
+  return [...new Set([
+    ...automaticTags(asset),
+    ...(asset.visualTags ?? []),
+    ...(fromOnline(asset.license.source) ? cleanAutomaticTags(asset.autoTags) : [])
+  ])];
 }

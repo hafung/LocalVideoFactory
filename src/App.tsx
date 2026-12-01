@@ -16,7 +16,10 @@ import { estimateDuration } from '../shared/markup';
 import type { EditPlan, CaptionCue } from '../shared/edit-plan';
 import type { AssetGroup, AssetGroupMode, MediaAsset, MediaSourcePolicy } from '../shared/library';
 import type { SceneChoice } from '../shared/scene-candidates';
-import type { CompositionProgressEvent, EngineStatus, ExternalTtsStatus, GenerateCompositionRequest, ExportProgress, VoiceProfile } from '../shared/types';
+import type {
+  CompositionProgressEvent, EngineStatus, ExportProgress, ExternalLlmStatus,
+  ExternalTtsStatus, GenerateCompositionRequest, VoiceProfile
+} from '../shared/types';
 import type { ModelDownloadMirror, ModelSetupStatus, ModelStorageInfo, OptionalModel, OptionalModelStatus } from '../shared/model-downloads';
 import type { PublishDraft } from '../shared/publishing';
 
@@ -60,6 +63,13 @@ function formatStorageSize(bytes?: number): string {
   if (bytes >= 1_000) return `${(bytes / 1_000).toFixed(0)} KB`;
   return `${bytes} B`;
 }
+
+const llmPresets = [
+  { label: 'Ollama 本地', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5vl:7b', visionModel: '', visionEnabled: true },
+  { label: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen2.5-vl-7b-instruct', visionModel: '', visionEnabled: true },
+  { label: '通义千问 VL', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-vl-plus', visionModel: '', visionEnabled: true },
+  { label: 'DeepSeek Flash', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', visionModel: '', visionEnabled: true }
+] as const;
 
 export type WorkspaceDialog = 'settings' | 'library' | 'audio' | 'online';
 
@@ -136,6 +146,19 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const [extError, setExtError] = useState('');
   const [extVoices, setExtVoices] = useState<string[]>([]);
   const [extModels, setExtModels] = useState<string[]>([]);
+  const [externalLlm, setExternalLlm] = useState<ExternalLlmStatus>();
+  const [llmEnabled, setLlmEnabled] = useState(false);
+  const [llmBaseUrl, setLlmBaseUrl] = useState('http://127.0.0.1:11434/v1');
+  const [llmModel, setLlmModel] = useState('qwen2.5vl:7b');
+  const [llmVisionModel, setLlmVisionModel] = useState('');
+  const [llmVisionEnabled, setLlmVisionEnabled] = useState(true);
+  const [llmAutoTag, setLlmAutoTag] = useState(false);
+  const [llmApiKey, setLlmApiKey] = useState('');
+  const [llmClearKey, setLlmClearKey] = useState(false);
+  const [llmBusy, setLlmBusy] = useState(false);
+  const [llmNotice, setLlmNotice] = useState('');
+  const [llmError, setLlmError] = useState('');
+  const [llmModels, setLlmModels] = useState<string[]>([]);
   const [enginePath, setEnginePath] = useState('');
   const [modelDir, setModelDir] = useState('');
   const [engineNotice, setEngineNotice] = useState('');
@@ -171,6 +194,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         setExtBaseUrl(result.baseUrl);
         setExtModel(result.model);
         setExtVoice(result.voice);
+      }),
+      desktop.externalLlmStatus?.().then(result => {
+        setExternalLlm(result);
+        setLlmEnabled(result.enabled);
+        setLlmBaseUrl(result.baseUrl);
+        setLlmModel(result.model);
+        setLlmVisionModel(result.visionModel);
+        setLlmVisionEnabled(result.visionEnabled);
+        setLlmAutoTag(result.autoTagOnFolderImport);
       }),
       desktop.semanticStatus?.().then(result => {
         setSemanticEnginePath(result.enginePath); setSemanticModelPath(result.modelPath); setSemanticConfigured(result.configured);
@@ -296,6 +328,8 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const estimatedSeconds = useMemo(() => estimateDuration(script), [script]);
   const working = Boolean(jobId) || exportPending || Boolean(exportJob) || bgmBusy || generatePending || captionBusy;
   const usingExternalTts = Boolean(externalTts?.enabled);
+  const usingExternalLlm = Boolean(externalLlm?.enabled);
+  const usingExternalVision = Boolean(externalLlm?.enabled && (externalLlm.visionEnabled || externalLlm.visionModel));
   const modelsPending = !!modelSetup && !['ready', 'bundled'].includes(modelSetup.state);
   const modelsBlocked = modelsPending && !usingExternalTts;
   const modelSetupLabel = modelSetup?.state === 'error' ? '模型准备失败' : modelSetup?.state === 'setup' ? '待下载基础模型' : '正在准备模型';
@@ -635,6 +669,59 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       setExtError(error instanceof Error ? error.message : String(error));
     } finally { setExtBusy(false); }
   }
+  async function saveExternalLlm(overrideEnabled?: boolean) {
+    setLlmBusy(true); setLlmError(''); setLlmNotice('');
+    try {
+      const saved = await api()?.configureExternalLlm?.({
+        enabled: overrideEnabled ?? llmEnabled,
+        baseUrl: llmBaseUrl,
+        model: llmModel,
+        visionModel: llmVisionModel,
+        visionEnabled: llmVisionEnabled,
+        autoTagOnFolderImport: llmAutoTag,
+        apiKey: llmApiKey || undefined,
+        clearApiKey: llmClearKey || undefined
+      });
+      if (saved) {
+        setExternalLlm(saved);
+        setLlmEnabled(saved.enabled);
+        setLlmBaseUrl(saved.baseUrl);
+        setLlmModel(saved.model);
+        setLlmVisionModel(saved.visionModel);
+        setLlmVisionEnabled(saved.visionEnabled);
+        setLlmAutoTag(saved.autoTagOnFolderImport);
+        setLlmApiKey('');
+        setLlmClearKey(false);
+        await refreshModelSettings();
+        setLlmNotice(saved.enabled
+          ? `已启用外部 LLM / VLM API（${saved.model}${saved.visionEnabled || saved.visionModel ? ' · 含 AI 识图' : ' · 仅文本'}）。`
+          : '已关闭外部 LLM / VLM API，恢复使用本地模型配置。');
+      }
+    } catch (error) {
+      setLlmError(error instanceof Error ? error.message : String(error));
+    } finally { setLlmBusy(false); }
+  }
+  async function testExternalLlm() {
+    setLlmBusy(true); setLlmError(''); setLlmNotice('');
+    try {
+      const result = await api()?.testExternalLlm?.({
+        enabled: true,
+        baseUrl: llmBaseUrl,
+        model: llmModel,
+        visionModel: llmVisionModel,
+        visionEnabled: llmVisionEnabled,
+        apiKey: llmApiKey || undefined,
+        clearApiKey: llmClearKey || undefined
+      });
+      if (result) {
+        setLlmModels(result.models);
+        if (result.models.length && !llmModel.trim()) setLlmModel(result.models[0]);
+        setLlmNotice(result.message);
+      }
+    } catch (error) {
+      setLlmError(error instanceof Error ? error.message : String(error));
+    } finally { setLlmBusy(false); }
+  }
 
   return <div className="app-shell">
     {modelsBlocked && <section className="model-setup" aria-label="准备创作模型">
@@ -949,9 +1036,9 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
               <button className="secondary-button" onClick={() => { openDialog(); setSetupRequested(true); }}>{modelSetup.state === 'setup' ? '选择位置并下载' : '查看进度'}</button>
             </div>}
           </Feature>
-          <Feature title="智能分镜和原片选段" description="根据文案规划画面，有原片时自动找合适的片段。"
-            status={sourceAnalysisReady ? '已启用' : sceneConfigured ? '仅文案分镜' : optionalModels?.scene.installed ? '已关闭' : '可选'} ready={sourceAnalysisReady}>
-            {optionalModelAction('scene', sourceAnalysisReady)}
+          <Feature title="智能分镜、原片选段与 AI 识图" description="根据文案规划画面、理解长原片片段，并为实拍素材自动生成画面描述与标签。"
+            status={usingExternalVision ? '外部 VLM 已启用' : usingExternalLlm ? '外部 LLM（仅文本）' : sourceAnalysisReady ? '已启用' : sceneConfigured ? '仅文案分镜' : optionalModels?.scene.installed ? '已关闭' : '可选'} ready={usingExternalLlm || sourceAnalysisReady}>
+            {!usingExternalVision && optionalModelAction('scene', sourceAnalysisReady)}
           </Feature>
           <Feature title="按意思找本地素材" description="自动选素材和换画面时，搜「上班路上」也能找到标着「通勤」的片段。"
             status={semanticConfigured ? '已启用' : optionalModels?.search.installed ? '已关闭' : '可选'} ready={semanticConfigured}>
@@ -963,7 +1050,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           </Feature>
         </div>
 
-        <div className="settings-section-title">存储与语音引擎</div>
+        <div className="settings-section-title">存储与外部引擎</div>
         {modelStorage && <Feature title="模型存储与国内下载源" description="可自定义非系统盘保存位置、一键迁移已有模型，并切换 HF-Mirror 或魔搭社区加速下载。"
           status={modelStorage.mirror === 'modelscope' ? '魔搭镜像' : modelStorage.mirror === 'hf-mirror' ? 'HF-Mirror' : '官方源'} ready>
           <div className="storage-card">
@@ -1026,6 +1113,57 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
             </>}
             {extNotice && <p role="status">{extNotice}</p>}
             {extError && <p className="field-error" role="alert">{extError}</p>}
+          </div>
+        </Feature>
+        <Feature title="外部 OpenAI 兼容 LLM / VLM API（分镜与 AI 识图加速）" description="兼容 Ollama、LM Studio、通义千问 VL、DeepSeek 等 /v1/chat/completions 接口。老旧 CPU 也能秒级跑通智能分镜、发布文案与实拍素材四宫格 AI 识图。"
+          status={usingExternalVision ? '已启用 · 含识图' : usingExternalLlm ? '已启用 · 仅文本' : '可选'} ready={usingExternalLlm}>
+          <div className="external-tts-form">
+            <label className="inline-toggle">
+              <input type="checkbox" checked={llmEnabled} disabled={llmBusy} onChange={event => {
+                const checked = event.target.checked;
+                setLlmEnabled(checked);
+                if (!checked && usingExternalLlm) void saveExternalLlm(false);
+              }}/>
+              <span>启用外部 OpenAI 兼容 LLM / VLM API</span>
+            </label>
+            {(llmEnabled || usingExternalLlm) && <>
+              <div className="llm-presets" role="group" aria-label="常用接口快捷填充">
+                {llmPresets.map(preset => <button type="button" key={preset.label} className="llm-preset-pill" disabled={llmBusy}
+                  onClick={() => {
+                    setLlmBaseUrl(preset.baseUrl);
+                    setLlmModel(preset.model);
+                    setLlmVisionModel(preset.visionModel);
+                    setLlmVisionEnabled(preset.visionEnabled);
+                    setLlmNotice(''); setLlmError('');
+                  }}>{preset.label}</button>)}
+              </div>
+              <div className="external-tts-grid">
+                <label><span>API 地址</span><input value={llmBaseUrl} disabled={llmBusy} onChange={event => setLlmBaseUrl(event.target.value)} placeholder="http://127.0.0.1:11434/v1"/></label>
+                <label><span>主模型 ID</span><input list="ext-llm-models" value={llmModel} disabled={llmBusy} onChange={event => setLlmModel(event.target.value)} placeholder="qwen2.5vl:7b"/>
+                  <datalist id="ext-llm-models">{llmModels.map(item => <option key={item} value={item}/>)}</datalist>
+                </label>
+                <label><span>识图模型 ID（可选，留空同主模型）</span><input list="ext-llm-models" value={llmVisionModel} disabled={llmBusy} onChange={event => setLlmVisionModel(event.target.value)} placeholder="例如 qwen-vl-plus"/></label>
+                <label><span>API Key（本地服务留空）</span><input type="password" value={llmApiKey} disabled={llmBusy} onChange={event => { setLlmApiKey(event.target.value); setLlmClearKey(false); }} placeholder={externalLlm?.hasApiKey ? '已保存，留空保持不变' : '可选'}/></label>
+              </div>
+              <label className="inline-toggle">
+                <input type="checkbox" checked={llmVisionEnabled} disabled={llmBusy} onChange={event => setLlmVisionEnabled(event.target.checked)}/>
+                <span>开启多模态识图（用于素材库 AI 识图与长原片理解）</span>
+              </label>
+              <label className="inline-toggle">
+                <input type="checkbox" checked={llmAutoTag} disabled={llmBusy} onChange={event => setLlmAutoTag(event.target.checked)}/>
+                <span>导入实拍文件夹后自动在后台执行 AI 识图（结果按文件指纹永久缓存）</span>
+              </label>
+              {externalLlm?.hasApiKey && <label className="inline-toggle">
+                <input type="checkbox" checked={llmClearKey} disabled={llmBusy} onChange={event => setLlmClearKey(event.target.checked)}/>
+                <span>清除已保存的 API Key</span>
+              </label>}
+              <div className="model-actions">
+                <button className="secondary-button" disabled={llmBusy || !llmBaseUrl.trim()} onClick={() => void testExternalLlm()}>测试连接并获取模型</button>
+                <button className="modal-primary" disabled={llmBusy || !llmBaseUrl.trim() || !llmModel.trim()} onClick={() => void saveExternalLlm()}>保存 LLM 配置</button>
+              </div>
+            </>}
+            {llmNotice && <p role="status">{llmNotice}</p>}
+            {llmError && <p className="field-error" role="alert">{llmError}</p>}
           </div>
         </Feature>
 

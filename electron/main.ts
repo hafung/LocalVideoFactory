@@ -15,8 +15,9 @@ import { EditPlanStore } from './composition/project-store.js';
 import { NarrationService } from './composition/narration.js';
 import { QwenNarrationSynthesizer } from './composition/qwen-narration.js';
 import { ExternalTtsNarrationSynthesizer, normalizeExternalTtsBaseUrl, testExternalTtsConnection } from './composition/external-tts.js';
+import { ExternalLlmClient, normalizeExternalLlmBaseUrl, testExternalLlmConnection } from './composition/external-llm.js';
 import { resolveEditPlan } from './composition/resolver.js';
-import { LocalLlamaScenePlanner, type SceneSearchIntent } from './composition/scene-planner.js';
+import { LocalLlamaScenePlanner, type ContentModel, type SceneSearchIntent } from './composition/scene-planner.js';
 import { FallbackMediaProbe, FfprobeMediaProbe } from './media/probe.js';
 import { HyperframesPreviewRenderer } from './renderers/hyperframes.js';
 import { PreviewRegistry } from './renderers/preview-registry.js';
@@ -26,6 +27,7 @@ import { NoReplacementAssetError, applySceneChoice, replaceSceneAsset } from './
 import { listSceneCandidates } from './library/scene-candidates.js';
 import { LocalLlamaEmbedder, SemanticReranker } from './library/semantic.js';
 import { selectCompositionMedia } from './library/selector.js';
+import { VisionTaggingQueue, type VisionModelHandle } from './library/vision-tagger.js';
 import { alignNarration, senseVoiceNarrationTranscriber } from './alignment/narration.js';
 import { CLONE_TTS_MODEL, DEFAULT_TTS_MODEL, TTS_SETUP_VERSION, describeTtsModel, narrationModelPath, resetTtsDevelopmentData } from './tts-model.js';
 import { getDirectoryUsage, getFreeSpace, migrateModelDirectory, ModelDownloader, type LocalModelSources } from './model-downloads.js';
@@ -45,7 +47,7 @@ import { updateCaptionHighlight } from './composition/caption-editing.js';
 import {
   AssetSearchFilterSchema, AssetTypeSchema, CreateAssetGroupSchema, ImportAssetRequestSchema,
   RenameAssetGroupSchema, SearchAssetsRequestSchema, UpdateAssetGroupMembersSchema, UpdateTagsSchema,
-  type ImportReport
+  VisionTagRequestSchema, type ImportReport
 } from '../shared/library.js';
 import { isOnlineSource, type CoverrTier } from '../shared/library.js';
 import { searchAssets } from './library/search.js';
@@ -89,13 +91,22 @@ interface Settings extends EngineConfig {
     speed?: number;
   };
   externalTtsKeyEncrypted?: string;
+  externalLlm?: {
+    enabled: boolean;
+    baseUrl: string;
+    model: string;
+    visionModel?: string;
+    visionEnabled: boolean;
+    autoTagOnFolderImport?: boolean;
+  };
+  externalLlmKeyEncrypted?: string;
   sceneModelPath?: string; sceneModelEnabled?: boolean;
   recentVisualAssetIds?: string[];
   ttsSetupVersion?: string;
 }
 const settings = new Store<Settings>({ name: 'settings', defaults: {} });
 const audioJobs = new Map<string, QwenEngine>();
-const compositionJobs = new Map<string, { controller: AbortController; engine: QwenEngine; planner: LocalLlamaScenePlanner }>();
+const compositionJobs = new Map<string, { controller: AbortController; engine: QwenEngine; planner: ContentModel }>();
 const previews = new PreviewRegistry();
 const allowedShellPaths = new Set<string>();
 const projectLocks = new Set<string>();
@@ -149,6 +160,69 @@ function configuredExternalTts() {
     speed: stored?.speed,
     hasApiKey: Boolean(settings.get('externalTtsKeyEncrypted'))
   };
+}
+
+function externalLlmApiKey(): string | undefined {
+  const encrypted = settings.get('externalLlmKeyEncrypted');
+  if (!encrypted) return undefined;
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
+    }
+  } catch { /* unreadable encrypted secret */ }
+  return undefined;
+}
+
+function configuredExternalLlm() {
+  const stored = settings.get('externalLlm');
+  return {
+    enabled: Boolean(stored?.enabled && stored?.baseUrl?.trim() && stored?.model?.trim()),
+    baseUrl: stored?.baseUrl ?? 'http://127.0.0.1:11434/v1',
+    model: stored?.model ?? 'qwen2.5vl:7b',
+    visionModel: stored?.visionModel ?? '',
+    visionEnabled: stored?.visionEnabled !== false,
+    autoTagOnFolderImport: Boolean(stored?.autoTagOnFolderImport),
+    hasApiKey: Boolean(settings.get('externalLlmKeyEncrypted'))
+  };
+}
+
+function createExternalLlmClient(): ExternalLlmClient | undefined {
+  const llm = configuredExternalLlm();
+  if (!llm.enabled) return undefined;
+  return new ExternalLlmClient({
+    baseUrl: llm.baseUrl,
+    apiKey: externalLlmApiKey(),
+    model: llm.model,
+    visionModel: llm.visionModel || undefined,
+    visionEnabled: llm.visionEnabled,
+    request: modelRequest
+  });
+}
+
+function createTextContentModel(): { model: ContentModel; external: boolean } | undefined {
+  const external = createExternalLlmClient();
+  if (external) return { model: external, external: true };
+  const paths = sceneModelPaths();
+  if (paths.enginePath && paths.modelPath) {
+    return { model: new LocalLlamaScenePlanner(() => paths), external: false };
+  }
+  return undefined;
+}
+
+function createVisionModelHandle(): VisionModelHandle | undefined {
+  const external = createExternalLlmClient();
+  if (external?.canUseVision) {
+    return { model: external, modelId: external.modelIdentity, concurrency: 2 };
+  }
+  const paths = sceneModelPaths();
+  if (paths.enginePath && paths.modelPath && paths.projectorPath) {
+    return {
+      model: new LocalLlamaScenePlanner(() => paths),
+      modelId: `local:${path.basename(paths.modelPath)}`,
+      concurrency: 1
+    };
+  }
+  return undefined;
 }
 
 function createBasicModelDownloader(catalog: string): ModelDownloader {
@@ -573,7 +647,14 @@ if (cliMode) {
   const library = new LibraryDatabase(path.join(app.getPath('userData'), 'library', 'assets.sqlite'));
   const semanticEmbedder = new LocalLlamaEmbedder(semanticPaths);
   const semanticReranker = new SemanticReranker(semanticEmbedder);
+  const visionQueue = new VisionTaggingQueue({
+    database: library,
+    ffmpegPath: () => configuredPaths().ffmpegPath,
+    createModel: createVisionModelHandle,
+    onProgress: progress => broadcast('library:vision-progress', progress)
+  });
   app.on('before-quit', () => {
+    visionQueue.dispose();
     semanticEmbedder.dispose();
     for (const job of compositionJobs.values()) { job.controller.abort(); job.engine.cancel(); job.planner.dispose(); }
   });
@@ -678,16 +759,17 @@ if (cliMode) {
         senseVoiceRoot: path.join(modelRoot(), 'models', 'sensevoice-small') } : undefined;
     },
     rendererTools, sceneModelPaths,
+    createContentModel: () => createTextContentModel()?.model,
     allowOutput: file => allowedShellPaths.add(path.resolve(file))
   });
 
   ipcMain.handle('publishing:suggest-copy', async (_event, value: unknown) => {
     const request = PublishCopyRequestSchema.parse(value);
     if (publishDraftJob) throw new Error('发布文案正在起草，请稍候');
-    const paths = sceneModelPaths();
-    if (!paths.enginePath || !paths.modelPath) throw new Error('请在创作设置中启用本地分镜模型，或手动填写文案');
+    const created = createTextContentModel();
+    if (!created) throw new Error('请在创作设置中启用外部 LLM API 或本地分镜模型，或手动填写文案');
     const controller = new AbortController();
-    const model = new LocalLlamaScenePlanner(() => paths);
+    const model = created.model;
     publishDraftJob = controller;
     try { return await suggestPublishCopy(request, (prompt, data) => model.json(prompt, data, controller.signal, undefined, 900)); }
     finally { model.dispose(); publishDraftJob = undefined; }
@@ -843,6 +925,50 @@ if (cliMode) {
       request: modelRequest
     });
   });
+  const ExternalLlmSchema = z.object({
+    enabled: z.boolean(),
+    baseUrl: z.string().max(500),
+    model: z.string().trim().max(200),
+    visionModel: z.string().trim().max(200).optional(),
+    visionEnabled: z.boolean(),
+    autoTagOnFolderImport: z.boolean().optional(),
+    apiKey: z.string().max(500).optional(),
+    clearApiKey: z.boolean().optional()
+  }).strict();
+  ipcMain.handle('llm:external-status', () => configuredExternalLlm());
+  ipcMain.handle('llm:external-configure', (_event, value: unknown) => {
+    const input = ExternalLlmSchema.parse(value);
+    const normalizedUrl = input.enabled || input.baseUrl.trim() ? normalizeExternalLlmBaseUrl(input.baseUrl) : '';
+    settings.set('externalLlm', {
+      enabled: input.enabled,
+      baseUrl: normalizedUrl || 'http://127.0.0.1:11434/v1',
+      model: input.model || 'qwen2.5vl:7b',
+      visionModel: input.visionModel || '',
+      visionEnabled: input.visionEnabled,
+      autoTagOnFolderImport: input.autoTagOnFolderImport ?? Boolean(settings.get('externalLlm')?.autoTagOnFolderImport)
+    });
+    if (input.clearApiKey) {
+      settings.delete('externalLlmKeyEncrypted');
+    } else if (input.apiKey !== undefined && input.apiKey.trim()) {
+      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+        throw new Error('无法更新本机加密存储');
+      }
+      settings.set('externalLlmKeyEncrypted', safeStorage.encryptString(input.apiKey.trim()).toString('base64'));
+    }
+    return configuredExternalLlm();
+  });
+  ipcMain.handle('llm:external-test', async (_event, value: unknown) => {
+    const input = ExternalLlmSchema.parse(value);
+    const apiKey = input.clearApiKey ? undefined : (input.apiKey?.trim() || externalLlmApiKey());
+    return testExternalLlmConnection({
+      baseUrl: input.baseUrl,
+      apiKey,
+      model: input.model,
+      visionModel: input.visionModel,
+      visionEnabled: input.visionEnabled,
+      request: modelRequest
+    });
+  });
   ipcMain.handle('engine:status', () => {
     const external = configuredExternalTts();
     if (external.enabled) {
@@ -897,7 +1023,12 @@ if (cliMode) {
   });
   ipcMain.handle('scene-model:status', () => {
     const { modelPath, projectorPath } = sceneModelPaths();
-    return { modelPath: modelPath ?? '', configured: Boolean(modelPath), canAnalyzeSource: Boolean(projectorPath) };
+    const external = configuredExternalLlm();
+    return {
+      modelPath: modelPath ?? '',
+      configured: Boolean(external.enabled || modelPath),
+      canAnalyzeSource: Boolean((external.enabled && (external.visionEnabled || external.visionModel)) || projectorPath)
+    };
   });
   ipcMain.handle('scene-model:configure', (_event, value: unknown) => {
     if (compositionJobs.size) throw new Error('请等待当前生成完成后再更改内容模型');
@@ -906,7 +1037,12 @@ if (cliMode) {
     if (modelPath) settings.set('sceneModelPath', modelPath); else settings.delete('sceneModelPath');
     settings.set('sceneModelEnabled', Boolean(modelPath));
     const paths = sceneModelPaths();
-    return { modelPath: paths.modelPath ?? '', configured: Boolean(paths.modelPath), canAnalyzeSource: Boolean(paths.projectorPath) };
+    const external = configuredExternalLlm();
+    return {
+      modelPath: paths.modelPath ?? '',
+      configured: Boolean(external.enabled || paths.modelPath),
+      canAnalyzeSource: Boolean((external.enabled && (external.visionEnabled || external.visionModel)) || paths.projectorPath)
+    };
   });
   ipcMain.handle('dialog:choose-file', async (_event, value: unknown) => {
     const kind = z.enum(['audio', 'video', 'engine', 'model', 'semantic-engine', 'semantic-model', 'scene-model']).parse(value);
@@ -952,7 +1088,15 @@ if (cliMode) {
     const modelDir = configuredPaths().modelDir;
     const engine = configuredEngine(modelDir);
     const sceneModels = sceneModelPaths();
-    const scenePlanner = new LocalLlamaScenePlanner(() => sceneModels);
+    const externalLlm = createExternalLlmClient();
+    const scenePlanner: ContentModel = externalLlm ?? new LocalLlamaScenePlanner(() => sceneModels);
+    const hasScenePlanner = Boolean(externalLlm || sceneModels.modelPath);
+    const sourceVisionHandle = createVisionModelHandle();
+    const sourceVisionModel = sourceVisionHandle?.model;
+    if (!externalLlm && visionQueue.status().running) {
+      // Free local llama-server memory before running local composition models.
+      visionQueue.cancel();
+    }
     compositionJobs.set(jobId, { controller, engine, planner: scenePlanner });
     settings.set('lastProjectId', plan.id);
     const projectDir = path.join(projectsRoot, plan.id);
@@ -971,8 +1115,8 @@ if (cliMode) {
         // Missing analysis never silently falls back to a blind temporal montage.
         sourceContent = { index: { version: SOURCE_CONTENT_VERSION, candidates: [], speech: [], speechReliable: false, warnings: [] }, matches: {} };
       }
-      if (sceneModels.modelPath) {
-        emit('drafting', 0.045, '正在理解文案并规划分镜画面…');
+      if (hasScenePlanner) {
+        emit('drafting', 0.045, externalLlm ? '正在通过外部 LLM 理解文案并规划分镜…' : '正在理解文案并规划分镜画面…');
         try {
           sceneIntents = await scenePlanner.plan(plan, controller.signal);
           if (sceneIntents.size) {
@@ -1001,22 +1145,29 @@ if (cliMode) {
         if (plan.input.sourceVideoPath && sourceMetadata?.durationMs && sourceAnalysis) {
           if (sourceAnalysis.warning) plan = EditPlanSchema.parse({ ...plan, warnings: [...(plan.warnings ?? []), sourceAnalysis.warning].slice(0, 30) });
           const ffmpeg = configuredPaths().ffmpegPath;
-          if (!ffmpeg || !sceneModels.modelPath) throw new Error('缺少本地内容模型或视频处理工具');
+          if (!ffmpeg || !sourceVisionModel) throw new Error('缺少本地内容模型、外部 VLM 或视频处理工具');
           emit('drafting', .05, '正在分析原视频内容与语句边界…');
-          const manifest = await readFile(path.join(resourceRoot(), 'scene-planner', 'manifest.json'), 'utf8')
-            .catch(() => readFile(path.join(modelRoot(), 'scene-planner', 'manifest.json'), 'utf8').catch(() => 'custom'));
-          const modelStats = await Promise.all([sceneModels.modelPath, sceneModels.projectorPath].map(async file => {
-            const info = file ? await stat(file) : undefined; return [file, info?.size, info?.mtimeMs];
-          }));
-          scenePlanner.dispose(); // Release text weights before the isolated ASR worker loads its model.
+          const usingExternalVision = Boolean(externalLlm?.canUseVision);
+          let modelIdentity: string;
+          if (usingExternalVision) {
+            modelIdentity = externalLlm!.modelIdentity;
+          } else {
+            const manifest = await readFile(path.join(resourceRoot(), 'scene-planner', 'manifest.json'), 'utf8')
+              .catch(() => readFile(path.join(modelRoot(), 'scene-planner', 'manifest.json'), 'utf8').catch(() => 'custom'));
+            const modelStats = await Promise.all([sceneModels.modelPath, sceneModels.projectorPath].map(async file => {
+              const info = file ? await stat(file) : undefined; return [file, info?.size, info?.mtimeMs];
+            }));
+            modelIdentity = `${JSON.stringify(modelStats)}:${manifest}`;
+          }
+          scenePlanner.dispose(); // Release local text weights before the isolated ASR worker loads its model.
           const index = await analyzeSourceContent({ file: plan.input.sourceVideoPath!, metadata: sourceMetadata,
             ranges: sourceAnalysis.ranges, ffmpeg, cacheDir: path.join(app.getPath('userData'), 'cache', 'source-content'),
-            modelIdentity: `${JSON.stringify(modelStats)}:${manifest}`, model: scenePlanner,
+            modelIdentity, model: sourceVisionModel,
             transcribe: (wav, signal) => alignWithSenseVoiceProcess(path.join(modelRoot(), 'models', 'sensevoice-small'), wav,
               process.execPath, undefined, signal, true),
             signal: controller.signal, progress: message => emit('drafting', .05, message) });
           sourceContent = { index, matches: {} };
-          sourceContent = await matchSourceContent(plan, index, scenePlanner, controller.signal, message => emit('drafting', .05, message));
+          sourceContent = await matchSourceContent(plan, index, sourceVisionModel, controller.signal, message => emit('drafting', .05, message));
           plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString(),
             warnings: [...(plan.warnings ?? []), ...sourceContent.index.warnings].slice(0, 30) });
           await mkdir(path.join(projectDir, 'artifacts'), { recursive: true });
@@ -1029,7 +1180,7 @@ if (cliMode) {
         plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString(),
           warnings: [...(plan.warnings ?? []), warning].slice(0, 30) });
         await editPlans.save(plan);
-      } finally { scenePlanner.dispose(); }
+      } finally { scenePlanner.dispose(); sourceVisionModel?.dispose(); }
       let narrationSynthesizer: import('./composition/narration.js').NarrationSynthesizer;
       let engineVersion: string;
       let modelVersion: string;
@@ -1191,17 +1342,26 @@ if (cliMode) {
   });
   ipcMain.handle('library:import-folder', async (event, value: unknown) => {
     const options = z.object({ groupId: z.string().min(1).optional() }).strict().optional().parse(value);
+    const maybeAutoVision = (groupId: string, count: number) => {
+      if (count > 0 && configuredExternalLlm().autoTagOnFolderImport && createVisionModelHandle()) {
+        try { visionQueue.enqueue({ groupId }); } catch { /* Best-effort background auto-tagging. */ }
+      }
+    };
     if (options?.groupId) {
       const group = library.groupById(options.groupId);
       if (!group?.sourceDir) throw new Error('该素材组没有关联的本地文件夹');
-      return makeImporter().importFolder(group.sourceDir, { groupId: group.id });
+      const report = await makeImporter().importFolder(group.sourceDir, { groupId: group.id });
+      maybeAutoVision(report.group.id, report.assets.length);
+      return report;
     }
     const window = BrowserWindow.fromWebContents(event.sender);
     const dialogOptions = { properties: ['openDirectory' as const], title: '选择要导入的素材文件夹（自动按文件夹成组）' };
     const result = window ? await dialog.showOpenDialog(window, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
     const selected = result.filePaths[0];
     if (result.canceled || !selected) return null;
-    return makeImporter().importFolder(selected);
+    const report = await makeImporter().importFolder(selected);
+    maybeAutoVision(report.group.id, report.assets.length);
+    return report;
   });
   ipcMain.handle('library:import-file', (_event, value: unknown) =>
     makeImporter().import(ImportAssetRequestSchema.parse({ filePath: z.string().min(1).parse(value) })));
@@ -1250,6 +1410,14 @@ if (cliMode) {
       library.upsert({ ...asset, autoTags, tags: [...new Set([...autoTags, ...asset.manualTags])] });
     }
   });
+  ipcMain.handle('library:vision-tag', (_event, value: unknown) => {
+    const request = VisionTagRequestSchema.parse(value ?? {});
+    return visionQueue.enqueue(request);
+  });
+  ipcMain.handle('library:vision-cancel', () => {
+    visionQueue.cancel();
+  });
+  ipcMain.handle('library:vision-status', () => visionQueue.status());
   ipcMain.handle('library:remove', (_event, values: unknown) => {
     if (projectLocks.size || compositionJobs.size) throw new Error('请等待当前任务完成后移除素材');
     for (const id of idsSchema.parse(values)) library.remove(id);

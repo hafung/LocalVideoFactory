@@ -50,6 +50,9 @@ const api: VoxWeaveApi = {
   externalTtsStatus: () => ipcRenderer.invoke('tts:external-status'),
   configureExternalTts: config => ipcRenderer.invoke('tts:external-configure', config),
   testExternalTts: config => ipcRenderer.invoke('tts:external-test', config),
+  externalLlmStatus: () => ipcRenderer.invoke('llm:external-status'),
+  configureExternalLlm: config => ipcRenderer.invoke('llm:external-configure', config),
+  testExternalLlm: config => ipcRenderer.invoke('llm:external-test', config),
   getStatus: () => ipcRenderer.invoke('engine:status'),
   configure: config => ipcRenderer.invoke('engine:configure', config),
   semanticStatus: () => ipcRenderer.invoke('semantic:status'),
@@ -79,6 +82,14 @@ const api: VoxWeaveApi = {
   searchAssets: (query, type, filter) => ipcRenderer.invoke('library:search', query, type, filter),
   updateAssetTags: (ids, tags, mode) => ipcRenderer.invoke('library:tags', { ids, tags, mode }),
   autoTagAssets: ids => ipcRenderer.invoke('library:auto-tags', ids),
+  visionTagAssets: request => ipcRenderer.invoke('library:vision-tag', request),
+  cancelVisionTagging: () => ipcRenderer.invoke('library:vision-cancel'),
+  visionTaggingStatus: () => ipcRenderer.invoke('library:vision-status'),
+  onVisionTaggingProgress: listener => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: import('../shared/library.js').VisionTaggingProgress) => listener(progress);
+    ipcRenderer.on('library:vision-progress', handler);
+    return () => ipcRenderer.removeListener('library:vision-progress', handler);
+  },
   removeAssets: ids => ipcRenderer.invoke('library:remove', ids),
   onlineSourceStatus: () => ipcRenderer.invoke('online:status'),
   configureOnlineSource: value => ipcRenderer.invoke('online:configure', value),

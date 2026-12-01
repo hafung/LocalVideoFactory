@@ -25,19 +25,27 @@ function matchesDirectTag(haystack: string, tag: string): boolean {
   return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(tag)}(?:$|[^a-z0-9])`, 'u').test(haystack);
 }
 
-function meaningfulManualTags(asset: MediaAsset): string[] {
-  return asset.manualTags
+function meaningfulTags(rawTags: string[]): string[] {
+  return rawTags
     .map(tag => tag.trim().toLowerCase())
     .filter(tag => Array.from(tag).length >= 2 && !ignoredDirectTags.has(tag));
 }
 
-function manualTagMatch(asset: MediaAsset, queryNorm: string, sceneNorm: string, storyNorm: string, queryTerms: Set<string>): { bonus: number; reason?: string } {
-  const tags = meaningfulManualTags(asset);
-  if (!tags.length) return { bonus: 0 };
-  if (sceneNorm && tags.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 8, reason: '分镜人工标签匹配' };
-  if (queryNorm && tags.some(tag => matchesDirectTag(queryNorm, tag))) return { bonus: 6, reason: '人工标签匹配' };
-  if (storyNorm && tags.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 4, reason: '主题人工标签匹配' };
-  if (tags.some(tag => queryTerms.has(tag))) return { bonus: 3, reason: '人工标签匹配' };
+function directTagMatch(asset: MediaAsset, queryNorm: string, sceneNorm: string, storyNorm: string, queryTerms: Set<string>): { bonus: number; reason?: string } {
+  const manual = meaningfulTags(asset.manualTags);
+  if (manual.length) {
+    if (sceneNorm && manual.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 8, reason: '分镜人工标签匹配' };
+    if (queryNorm && manual.some(tag => matchesDirectTag(queryNorm, tag))) return { bonus: 6, reason: '人工标签匹配' };
+    if (storyNorm && manual.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 4, reason: '主题人工标签匹配' };
+    if (manual.some(tag => queryTerms.has(tag))) return { bonus: 3, reason: '人工标签匹配' };
+  }
+  const visual = meaningfulTags(asset.visualTags ?? []);
+  if (visual.length) {
+    if (sceneNorm && visual.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 6, reason: 'AI 识图分镜匹配' };
+    if (queryNorm && visual.some(tag => matchesDirectTag(queryNorm, tag))) return { bonus: 4.5, reason: 'AI 识图匹配' };
+    if (storyNorm && visual.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 2.5, reason: 'AI 识图主题匹配' };
+    if (visual.some(tag => queryTerms.has(tag))) return { bonus: 2, reason: 'AI 识图匹配' };
+  }
   return { bonus: 0 };
 }
 
@@ -92,8 +100,8 @@ export function searchAssets(database: LibraryDatabase, request: SearchAssetsReq
   const merged = new Map<string, { asset: MediaAsset; bm25: number }>(fullText.map(item => [item.asset.id, item]));
   if (expression && (queryNorm || sceneNorm || storyNorm)) {
     for (const asset of listAll(10000)) {
-      if (merged.has(asset.id) || !asset.manualTags.length) continue;
-      if (manualTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet).bonus > 0) {
+      if (merged.has(asset.id) || (!asset.manualTags.length && !asset.visualTags?.length)) continue;
+      if (directTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet).bonus > 0) {
         merged.set(asset.id, { asset, bm25: 0 });
       }
     }
@@ -104,7 +112,7 @@ export function searchAssets(database: LibraryDatabase, request: SearchAssetsReq
     .filter(({ asset }) => request.types.includes(asset.type))
     .filter(({ asset }) => !asset.durationMs || asset.durationMs >= request.minDurationMs || asset.type === 'image')
     .map(({ asset, bm25 }) => {
-      const direct = manualTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet);
+      const direct = directTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet);
       return scoreAsset(asset, request, bm25 === 0 ? 0 : Math.min(8, Math.max(0, -bm25)), direct.bonus, direct.reason);
     })
     .sort((left, right) => right.score - left.score || left.asset.id.localeCompare(right.asset.id))

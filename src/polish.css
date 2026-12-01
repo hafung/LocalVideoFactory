@@ -717,6 +717,32 @@
 .inline-toggle input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; margin: 0; cursor: pointer; }
 .external-tts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .external-tts-grid label { display: grid; gap: 5px; min-width: 0; font-size: 11.5px; color: #a6acb8; }
+.llm-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.llm-preset-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+  color: #b7becb;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+.llm-preset-pill:hover:not(:disabled) {
+  border-color: rgba(217, 255, 105, 0.42);
+  background: rgba(217, 255, 105, 0.1);
+  color: #e4ff93;
+}
+.llm-preset-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
 .external-voice-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 37px; padding: 0 10px; border: 1px solid #2b2d34; border-radius: 8px; background: #17181d; font-size: 10px; color: #c7d49c; }
 
 @media (max-width: 1100px) and (min-width: 761px) {

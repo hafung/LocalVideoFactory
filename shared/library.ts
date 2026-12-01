@@ -44,6 +44,9 @@ export const MediaAssetSchema = z.object({
   autoTags: z.array(z.string()).default([]),
   manualTags: z.array(z.string()).default([]),
   groupIds: z.array(z.string().min(1)).optional(),
+  visualDescription: z.string().trim().max(600).optional(),
+  visualTags: z.array(z.string().trim().min(1)).optional(),
+  visionAnalyzedAt: z.string().datetime().optional(),
   transcript: z.string().default(''),
   license: AssetLicenseSchema,
   additionalLicenses: z.array(AssetLicenseSchema).optional(),
@@ -146,6 +149,25 @@ export const AssetSearchFilterSchema = z.object({
   ungrouped: z.boolean().optional()
 }).strict();
 export type AssetSearchFilter = z.input<typeof AssetSearchFilterSchema>;
+
+export const VisionTagRequestSchema = z.object({
+  ids: z.array(z.string().min(1)).max(1000).optional(),
+  groupId: z.string().min(1).optional(),
+  force: z.boolean().optional()
+}).strict();
+export type VisionTagRequest = z.input<typeof VisionTagRequestSchema>;
+
+export interface VisionTaggingProgress {
+  running: boolean;
+  completed: number;
+  total: number;
+  cached: number;
+  failed: number;
+  currentName?: string;
+  message: string;
+  lastError?: string;
+  lastAssetId?: string;
+}
 
 export const MusicSearchSchema = z.object({
   query: z.string().trim().min(1).max(150),

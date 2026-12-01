@@ -6,6 +6,26 @@ import type { EditPlan, Scene } from '../../shared/edit-plan.js';
 
 export interface SceneSearchIntent { keywords: string[]; pexelsQuery: string }
 export interface ScenePlanner { plan(plan: EditPlan, signal?: AbortSignal): Promise<Map<string, SceneSearchIntent>> }
+export interface ContentModel extends ScenePlanner {
+  enableVision(): void;
+  disableVision(): void;
+  json(system: string, data: unknown, signal?: AbortSignal, image?: string | string[], maxTokens?: number): Promise<unknown>;
+  dispose(): void;
+}
+
+export const SCENE_PLANNER_SYSTEM_PROMPT = '你是短视频分镜策划。根据旁白原文，为每个分镜提出可搜索到的真实素材画面。只理解文字，不要假装看过任何素材。严禁改写旁白或添加原文没有的事实。每个分镜输出3到6个简洁中文检索词，以及一个适合素材网站的英文搜索短语。画面应具体、可拍摄、适合作为 B-roll，优先场景、动作、物体，不要抽象概念。严格只返回 JSON：{"scenes":[{"id":"原分镜ID","keywords":["中文词"],"pexelsQuery":"English search phrase"}]}。';
+
+export function extractJsonObject(raw: string): unknown {
+  const cleaned = raw
+    .replace(/<think>[\s\S]*?<\/think>/gu, '')
+    .replace(/^```(?:json)?\s*/iu, '')
+    .replace(/\s*```$/u, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end < start) throw new Error('模型未返回有效 JSON 内容');
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
 
 async function availablePort(): Promise<number> {
   const server = createServer();
@@ -38,7 +58,7 @@ export function parseSceneIntents(value: string, scenes: Scene[]): Map<string, S
 }
 
 /** Local text and sampled-frame planning through llama.cpp's OpenAI-compatible chat endpoint. */
-export class LocalLlamaScenePlanner implements ScenePlanner {
+export class LocalLlamaScenePlanner implements ContentModel {
   private child?: ChildProcess;
   private endpoint?: string;
   private starting?: Promise<string>;
@@ -103,9 +123,9 @@ export class LocalLlamaScenePlanner implements ScenePlanner {
     });
     if (!response.ok) throw new Error(`本地内容模型请求失败（${response.status}）`);
     const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const content = payload.choices?.[0]?.message?.content?.replace(/<think>[\s\S]*?<\/think>/gu, '');
+    const content = payload.choices?.[0]?.message?.content;
     if (!content) throw new Error('本地内容模型返回为空');
-    return JSON.parse(content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1));
+    return extractJsonObject(content);
   }
 
   async plan(plan: EditPlan, signal?: AbortSignal): Promise<Map<string, SceneSearchIntent>> {
@@ -128,7 +148,7 @@ export class LocalLlamaScenePlanner implements ScenePlanner {
           chat_template_kwargs: { enable_thinking: false },
           response_format: { type: 'json_object' },
           messages: [
-            { role: 'system', content: '你是短视频分镜策划。根据旁白原文，为每个分镜提出可搜索到的真实素材画面。只理解文字，不要假装看过任何素材。严禁改写旁白或添加原文没有的事实。每个分镜输出3到6个简洁中文检索词，以及一个适合素材网站的英文搜索短语。画面应具体、可拍摄、适合作为 B-roll，优先场景、动作、物体，不要抽象概念。严格只返回 JSON：{"scenes":[{"id":"原分镜ID","keywords":["中文词"],"pexelsQuery":"English search phrase"}]}。' },
+            { role: 'system', content: SCENE_PLANNER_SYSTEM_PROMPT },
             { role: 'user', content: JSON.stringify({ storyContext: plan.input.script.slice(0, 1000), scenes: sceneData }) }
           ]
         }), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000)

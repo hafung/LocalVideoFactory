@@ -25,7 +25,7 @@ export class SemanticReranker {
     if (!query.trim() || !assets.length) return new Map();
     if (this.cache.size > 2000) this.cache.clear();
     const limited = assets.slice(0, 60);
-    const descriptions = limited.map(asset => `${asset.name} ${asset.tags.join(' ')} ${asset.transcript}`.trim().slice(0, 500));
+    const descriptions = limited.map(asset => `${asset.name} ${asset.tags.join(' ')} ${asset.visualDescription ?? ''} ${asset.transcript}`.trim().slice(0, 500));
     const keys = limited.map((asset, index) => `${asset.fingerprint}:${descriptions[index]}`);
     const missing = [...new Set(keys.filter(key => !this.cache.has(key)))];
     const missingTexts = missing.map(key => descriptions[keys.indexOf(key)]);

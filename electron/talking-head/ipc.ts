@@ -15,7 +15,7 @@ import { compileTalkTemplate } from './compiler.js';
 import { resolveTalkAssets } from './assets.js';
 import { talkSrt, talkAss } from './captions.js';
 import { editTalkHighlight, findTalkHighlights, highlightProject } from './highlights.js';
-import { LocalLlamaScenePlanner } from '../composition/scene-planner.js';
+import { LocalLlamaScenePlanner, type ContentModel } from '../composition/scene-planner.js';
 import { cachedPublishVideo, publishDestination, writePublishBundle } from '../publishing.js';
 import { HyperframesPreviewRenderer, type RendererTools } from '../renderers/hyperframes.js';
 import type { PreviewRegistry } from '../renderers/preview-registry.js';
@@ -26,6 +26,7 @@ interface Dependencies {
   mediaTools: () => TalkMediaTools | undefined;
   rendererTools: () => RendererTools | undefined;
   sceneModelPaths: () => { enginePath?: string; modelPath?: string };
+  createContentModel?: () => ContentModel | undefined;
   previews: PreviewRegistry;
   library: { byId(id: string): MediaAsset | undefined; list(limit?: number): MediaAsset[] };
   allowOutput(file: string): void;
@@ -175,10 +176,12 @@ export function registerTalkingHead(deps: Dependencies) {
   ipcMain.handle('talk:find-highlights', async (_event, idValue: unknown, value: unknown) => {
     const id = idSchema.parse(idValue), input = z.object({ revision: revisionSchema, goal: z.string().trim().max(240) }).strict().parse(value);
     const paths = deps.sceneModelPaths();
-    if (!paths.modelPath || !paths.enginePath) throw new Error('请在创作设置中启用本地分镜模型，或手动添加片段');
+    const createModel = () => deps.createContentModel?.() ?? (paths.modelPath && paths.enginePath ? new LocalLlamaScenePlanner(() => paths) : undefined);
+    const probeModel = createModel();
+    if (!probeModel) throw new Error('请在创作设置中启用外部 LLM API 或本地分镜模型，或手动添加片段');
     return withProject(id, input.revision, async project => {
       const controller = new AbortController();
-      const model = new LocalLlamaScenePlanner(() => paths);
+      const model = probeModel;
       highlightJobs.set(id, controller); operations.add(controller);
       try {
         const items = await findTalkHighlights(project, input.goal, (prompt, data, signal) => model.json(prompt, data, signal, undefined, 1200), controller.signal);

@@ -8,7 +8,7 @@ import type { EditPlan } from '../../shared/edit-plan.js';
 import type { MediaMetadata } from '../media/probe.js';
 import type { SenseVoiceProcessResult } from '../alignment/sensevoice-process.js';
 import type { SourceRange } from './source-edits.js';
-import type { LocalLlamaScenePlanner } from './scene-planner.js';
+import type { ContentModel } from './scene-planner.js';
 
 const run = promisify(execFile);
 export const SOURCE_CONTENT_VERSION = 'source-content-v5';
@@ -30,7 +30,7 @@ interface SpeechCue extends SourceRange { text: string }
 
 interface AnalysisOptions {
   file: string; metadata: MediaMetadata; ranges: SourceRange[]; ffmpeg: string;
-  cacheDir: string; modelIdentity: string; model: LocalLlamaScenePlanner;
+  cacheDir: string; modelIdentity: string; model: ContentModel;
   transcribe: (wav: string, signal?: AbortSignal) => Promise<SenseVoiceProcessResult>;
   signal?: AbortSignal; progress?: (message: string) => void;
 }
@@ -237,7 +237,7 @@ export function parseSourceMatches(value: unknown, sceneIds: string[], candidate
   return matches;
 }
 
-export async function matchSourceContent(plan: EditPlan, index: SourceContentIndex, model: LocalLlamaScenePlanner,
+export async function matchSourceContent(plan: EditPlan, index: SourceContentIndex, model: ContentModel,
   signal?: AbortSignal, progress?: (message: string) => void): Promise<SourceContentPlan> {
   const matches: Record<string, SourceMatch[]> = {};
   let failedBatches = 0; let firstFailure = '';

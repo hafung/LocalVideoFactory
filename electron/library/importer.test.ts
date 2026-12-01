@@ -78,6 +78,20 @@ describe('AssetImporter', () => {
     await writeFile(path.join(emptyFolder, 'readme.txt'), 'no media');
     await expect(importer.importFolder(emptyFolder)).rejects.toThrow(/没有可导入/);
     expect(database.listGroups()).toHaveLength(1);
+
+    // Pre-existing vision cache by SHA-256 fingerprint hydrates automatically on re-import.
+    const targetFingerprint = database.byId(preImported.id)!.fingerprint;
+    database.saveVisionCache({
+      fingerprint: targetFingerprint,
+      description: '咖啡机蒸汽棒打发细腻奶泡特写。',
+      tags: ['咖啡机', '奶泡特写'],
+      modelId: 'test-vlm'
+    });
+    database.remove(preImported.id);
+    const reimported = await importer.import({ filePath: clip1, tags: [], license: { status: 'user-owned', source: 'user-import' } });
+    expect(reimported.visualDescription).toBe('咖啡机蒸汽棒打发细腻奶泡特写。');
+    expect(reimported.visualTags).toEqual(['咖啡机', '奶泡特写']);
+    expect(reimported.tags).toEqual(expect.arrayContaining(['咖啡机', '奶泡特写']));
     database.close();
   });
 });

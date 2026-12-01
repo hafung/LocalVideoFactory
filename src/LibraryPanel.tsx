@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Search, Tags, Trash2, WandSparkles } from 'lucide-react';
-import { isOnlineSource, onlineSourceInfo, PIXABAY_VIDEO_PAGE, type AssetGroup, type MediaAsset, type OnlineSearchResult } from '../shared/library';
+import { Check, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Search, Sparkles, Square, Tags, Trash2, WandSparkles } from 'lucide-react';
+import { isOnlineSource, onlineSourceInfo, PIXABAY_VIDEO_PAGE, type AssetGroup, type MediaAsset, type OnlineSearchResult, type VisionTaggingProgress, type VisionTagRequest } from '../shared/library';
 import { OnlineCredits, OnlineSourceBanner, onlineOperation, useOnlineSources } from './OnlineMedia';
 import { MusicPanel } from './MusicPanel';
 
@@ -34,6 +34,8 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [visionProgress, setVisionProgress] = useState<VisionTaggingProgress>();
+  const [visionNeedsConfig, setVisionNeedsConfig] = useState(false);
   const [revision, setRevision] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [previewId, setPreviewId] = useState<string>();
@@ -50,6 +52,23 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
   const onlinePreview = result?.items.find(item => item.id === onlinePreviewId);
 
   useEffect(() => () => onlineController.current?.abort(), []);
+  useEffect(() => {
+    const desktop = api();
+    if (!desktop?.visionTaggingStatus) return;
+    let mounted = true;
+    void desktop.visionTaggingStatus().then(status => {
+      if (mounted && (status.running || status.message)) setVisionProgress(status);
+    }).catch(() => undefined);
+    const unsubscribe = desktop.onVisionTaggingProgress?.(next => {
+      if (!mounted) return;
+      setVisionProgress(next);
+      if (next.lastAssetId || !next.running) {
+        setRevision(value => value + 1);
+        if (!next.running) void changed().catch(() => undefined);
+      }
+    });
+    return () => { mounted = false; unsubscribe?.(); };
+  }, [changed]);
   useEffect(() => {
     let active = true;
     void api().listAssetGroups?.().then(items => {
@@ -166,6 +185,29 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
       setNotice(`已从「${activeGroup.name}」移出所选素材（素材仍保留在素材库中）`);
     });
   }
+  async function startVisionTagging(request: VisionTagRequest) {
+    if (!api().visionTagAssets) return;
+    setError(''); setNotice(''); setVisionNeedsConfig(false);
+    try {
+      const status = await api().visionTagAssets(request);
+      setVisionProgress(status);
+      if (!status.running && status.message) {
+        setNotice(status.message);
+        await refresh();
+      }
+    } catch (err) {
+      const msg = messageOf(err);
+      setError(msg);
+      if (msg.includes('创作设置')) setVisionNeedsConfig(true);
+    }
+  }
+  const visionRunning = Boolean(visionProgress?.running);
+  const visibleVisuals = assets.filter(asset => asset.type === 'video' || asset.type === 'image');
+  const unanalyzedVisibleCount = visibleVisuals.filter(asset => !asset.visionAnalyzedAt).length;
+  const selectedVisualIds = selected.filter(id => {
+    const item = assets.find(asset => asset.id === id);
+    return item?.type === 'video' || item?.type === 'image';
+  });
   async function runOnline(label: string, action: (signal: AbortSignal) => Promise<void>) {
     const controller = new AbortController();
     onlineController.current = controller;
@@ -248,7 +290,10 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         <span>{busy || notice}</span>
       </div>
     </div>
-    {error && <p className="library-error" role="alert">{error}</p>}
+    {error && <div className="library-error" role="alert">
+      <span>{error}</span>
+      {visionNeedsConfig && <button type="button" className="text-action" onClick={onOnlineSettings}>打开创作设置</button>}
+    </div>}
     {tab === 'local' ? <>
       <div className="library-toolbar">
         <label className="library-search"><Search size={16} aria-hidden="true"/><input aria-label="搜索本地素材" placeholder="搜索名称、标签（支持中英文）" value={query} onChange={event => { setQuery(event.target.value); selectAssets([]); setTagEditor(undefined); }}/></label>
@@ -283,6 +328,11 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
             <span>{activeGroup.assetCount} 个素材 · {activeGroup.visualCount} 个可用画面</span>
           </div>
           <div className="library-group-actions">
+            {Boolean(api().visionTagAssets) && activeGroup.visualCount > 0 && <button type="button" className="library-vision-btn"
+              disabled={!!busy || visionRunning}
+              onClick={() => void startVisionTagging({ groupId: activeGroup.id, force: unanalyzedVisibleCount === 0 })}>
+              <Sparkles size={13} aria-hidden="true"/> {unanalyzedVisibleCount > 0 ? `AI 识图（${unanalyzedVisibleCount} 待识别）` : '重新 AI 识图'}
+            </button>}
             {onUseGroup && <button type="button" className={activeGroupId === activeGroup.id ? 'library-group-active-btn' : undefined}
               disabled={!!busy || activeGroupId === activeGroup.id}
               onClick={() => { onUseGroup(activeGroup.id); setNotice(`已将「${activeGroup.name}」设为当前成片素材组`); }}>
@@ -305,7 +355,16 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
           <button type="button" disabled={!!busy} onClick={() => setConfirmDeleteGroupId(undefined)}>取消</button>
         </div>}
       </div>}
-      <p className="library-hint">自动标签来自文件名、目录、媒体属性与中英文词库；支持按文件夹导入并自动成组。原文件请保留在原位置。</p>
+      <p className="library-hint">自动标签来自文件名、目录、媒体属性与中英文词库；支持按文件夹导入成组，并通过 AI 识图自动生成画面描述与标签（按文件指纹永久缓存）。</p>
+      {visionProgress?.running && <div className="library-vision-progress" role="status" aria-live="polite">
+        <div className="library-vision-progress-head">
+          <span className="library-spinner" aria-hidden="true"/>
+          <span>{visionProgress.message}</span>
+          <button type="button" onClick={() => void api().cancelVisionTagging?.()}><Square size={11} fill="currentColor" aria-hidden="true"/> 暂停</button>
+        </div>
+        <div className="library-vision-track"><span style={{ width: `${Math.max(4, Math.round((visionProgress.completed / Math.max(1, visionProgress.total)) * 100))}%` }}/></div>
+        {visionProgress.lastError && <small className="library-vision-warn">最近跳过：{visionProgress.lastError}</small>}
+      </div>}
       <div className="library-selection"><label><input type="checkbox" disabled={!!busy || !assets.length}
         checked={assets.length > 0 && assets.every(asset => selected.includes(asset.id))}
         onChange={event => selectAssets(event.target.checked ? assets.map(asset => asset.id) : [])}/> 选择当前结果</label>
@@ -337,6 +396,10 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
           {activeGroup && <button type="button" disabled={!!busy} onClick={() => void removeSelectedFromCurrentGroup()}>移出当前分组</button>}
         </form>}
         <div className="library-toolbar">
+          {Boolean(api().visionTagAssets) && selectedVisualIds.length > 0 && <button type="button" className="library-vision-btn" disabled={!!busy || visionRunning}
+            onClick={() => void startVisionTagging({ ids: selectedVisualIds })}>
+            <Sparkles size={15} aria-hidden="true"/> AI 识图（{selectedVisualIds.length}）
+          </button>}
           <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={15} aria-hidden="true"/> 重新自动标记</button>
           <button className="library-danger-btn" disabled={!!busy} onClick={() => setConfirmRemove(true)}><Trash2 size={15} aria-hidden="true"/> 移出素材库</button>
         </div>
@@ -353,8 +416,15 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         {preview.type === 'image' ? <img src={`voxweave-library://${preview.id}/media`} alt={preview.name}/>
           : preview.type === 'video' ? <video src={`voxweave-library://${preview.id}/media`} controls/>
           : <audio src={`voxweave-library://${preview.id}/media`} controls/>}
+        {preview.visualDescription && <p className="asset-preview-vision"><strong>AI 画面理解：</strong>{preview.visualDescription}</p>}
         <p>自动标签：{preview.autoTags.join('、') || '暂无'}<br/>人工标签：{preview.manualTags.join('、') || '暂无'}</p>
-        {renderTagEditor(preview, 'preview')}
+        <div className="asset-preview-actions">
+          {renderTagEditor(preview, 'preview')}
+          {Boolean(api().visionTagAssets) && (preview.type === 'video' || preview.type === 'image') && <button type="button" className="library-vision-btn" disabled={!!busy || visionRunning}
+            onClick={() => void startVisionTagging({ ids: [preview.id], force: Boolean(preview.visionAnalyzedAt) })}>
+            <Sparkles size={14} aria-hidden="true"/> {preview.visionAnalyzedAt ? '重新 AI 识图' : 'AI 识图'}
+          </button>}
+        </div>
       </div>}
       <div className="asset-grid">{assets.map(asset => <article className="asset-card" key={asset.id}>
         <div className="asset-media">
@@ -376,7 +446,8 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
                 : [])
             ].filter(Boolean).join(' · ')}
           </small>
-          <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : undefined}>{tag}</span>)}</div>
+          {asset.visualDescription && <p className="asset-vision-desc" title={asset.visualDescription}>{asset.visualDescription}</p>}
+          <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : asset.visualTags?.includes(tag) ? 'asset-tag-vision' : undefined}>{tag}</span>)}</div>
           {asset.license.source === 'openverse' && <details className="music-credits"><summary>许可与署名</summary><p>{asset.license.note}</p>
             {asset.license.licenseUrl && <button type="button" className="asset-link-btn" onClick={() => run('打开许可…', () => api().openSource(asset.license.licenseUrl!))}>查看许可</button>}
           </details>}
