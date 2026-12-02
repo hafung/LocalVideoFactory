@@ -9,16 +9,25 @@ import { PublishPanel } from './PublishPanel';
 import type { HyperframesPlayer } from '@hyperframes/player';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, Check, ChevronDown, Download, Film, Folder, FolderOpen, FolderPlus, Image,
-  Play, Plus, RefreshCw, Settings2, Sparkles, Square, Upload, Video, WandSparkles, X
+  Activity, Bookmark, Check, ChevronDown, Download, Film, Folder, FolderOpen, FolderPlus, Image,
+  Play, Plus, RefreshCw, Settings2, Sparkles, Square, Trash2, Upload, Video, WandSparkles, X
 } from 'lucide-react';
 import { estimateDuration } from '../shared/markup';
 import type { EditPlan, CaptionCue } from '../shared/edit-plan';
+import {
+  PACKAGING_TEMPLATES,
+  resolvePackagingTemplate,
+  type CaptionPosition,
+  type CaptionSize,
+  type CreationPreset,
+  type KnowledgeSlideLayout,
+  type PackagingTemplateId
+} from '../shared/templates';
 import type { AssetGroup, AssetGroupMode, MediaAsset, MediaSourcePolicy } from '../shared/library';
 import type { SceneChoice } from '../shared/scene-candidates';
 import type {
   CompositionProgressEvent, EngineStatus, ExportProgress, ExternalLlmStatus,
-  ExternalTtsStatus, GenerateCompositionRequest, VoiceProfile
+  ExternalTtsStatus, GenerateCompositionRequest, ProjectSummary, VoiceProfile, WorkspaceCacheInfo
 } from '../shared/types';
 import type { ModelDownloadMirror, ModelSetupStatus, ModelStorageInfo, OptionalModel, OptionalModelStatus } from '../shared/model-downloads';
 import type { PublishDraft } from '../shared/publishing';
@@ -71,7 +80,16 @@ const llmPresets = [
   { label: 'DeepSeek Flash', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', visionModel: '', visionEnabled: true }
 ] as const;
 
-export type WorkspaceDialog = 'settings' | 'library' | 'audio' | 'online';
+const slideLayoutLabels: Record<KnowledgeSlideLayout, string> = {
+  'title-card': '主题卡',
+  'big-stat': '指标卡',
+  'bullet-list': '要点清单',
+  comparison: '对比卡',
+  'process-steps': '步骤流程',
+  'quote-callout': '金句卡'
+};
+
+export type WorkspaceDialog = 'settings' | 'library' | 'audio' | 'online' | 'projects';
 
 export function App({ active, dialog, openDialog, assets, assetGroups = [], refreshAssets }: {
   active: boolean; dialog?: WorkspaceDialog; openDialog: (dialog?: WorkspaceDialog) => void;
@@ -87,8 +105,19 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const [cloneError, setCloneError] = useState('');
   const [sourceError, setSourceError] = useState('');
   const [aspectRatio, setAspectRatio] = useState<NonNullable<GenerateCompositionRequest['aspectRatio']>>('9:16');
-  const [captionStyle, setCaptionStyle] = useState<NonNullable<GenerateCompositionRequest['captionStyle']>>('commerce-bold');
+  const [templateId, setTemplateId] = useState<PackagingTemplateId>('editorial-clean');
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const [templateError, setTemplateError] = useState('');
+  const [creationPresets, setCreationPresets] = useState<CreationPreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState('');
+  const [presetSaveOpen, setPresetSaveOpen] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetError, setPresetError] = useState('');
+  const [captionStyle, setCaptionStyle] = useState<NonNullable<GenerateCompositionRequest['captionStyle']>>('opinion-clean');
   const [captionHighlight, setCaptionHighlight] = useState<NonNullable<GenerateCompositionRequest['captionHighlight']>>('word');
+  const [captionPosition, setCaptionPosition] = useState<CaptionPosition>('bottom');
+  const [captionSize, setCaptionSize] = useState<CaptionSize>('standard');
   const [captionBusy, setCaptionBusy] = useState(false);
   const [captionEditor, setCaptionEditor] = useState(false);
   const [captionEdits, setCaptionEdits] = useState<Record<string, string>>({});
@@ -106,7 +135,16 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const sourcePickerRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const settingsOpen = dialog === 'settings';
-  const libraryView = settingsOpen ? undefined : dialog;
+  const projectsOpen = dialog === 'projects';
+  const libraryView = settingsOpen || projectsOpen ? undefined : dialog;
+  const [projectsList, setProjectsList] = useState<ProjectSummary[]>([]);
+  const [projectsBusy, setProjectsBusy] = useState(false);
+  const [projectsError, setProjectsError] = useState('');
+  const [cacheInfo, setCacheInfo] = useState<WorkspaceCacheInfo>();
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheNotice, setCacheNotice] = useState('');
+  const [cacheError, setCacheError] = useState('');
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress>();
   const [exportJob, setExportJob] = useState<string>();
   const [exportPending, setExportPending] = useState(false);
@@ -209,8 +247,14 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       }),
       desktop.sceneModelStatus?.().then(result => {
         setSceneModelPath(result.modelPath); setSceneConfigured(result.configured); setSourceAnalysisReady(result.canAnalyzeSource);
-      })
+      }),
+      desktop.workspaceCacheInfo?.().then(setCacheInfo)
     ]);
+  }
+
+  async function refreshProjects() {
+    const list = await api()?.listProjects?.();
+    if (list) setProjectsList(list);
   }
 
   useEffect(() => {
@@ -257,8 +301,11 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   }, [sourceMenuOpen]);
 
   useEffect(() => {
-    if (settingsOpen) void refreshModelSettings().catch(() => undefined);
+    if (settingsOpen) { setCacheNotice(''); setCacheError(''); setConfirmClearHistory(false); void refreshModelSettings().catch(() => undefined); }
   }, [settingsOpen]);
+  useEffect(() => {
+    if (projectsOpen) { setProjectsError(''); setConfirmClearHistory(false); void refreshProjects().catch(() => undefined); }
+  }, [projectsOpen]);
 
   useEffect(() => api()?.onExportProgress(event => {
     setExportProgress(event);
@@ -284,12 +331,16 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     });
     void refreshModelSettings().catch(() => undefined);
     void desktop.listVoices().then(setClonedVoices);
+    void desktop.listCreationPresets?.().then(setCreationPresets).catch(() => undefined);
     void desktop.resumeLastProject().then(last => {
       if (!last || receivedCompositionProgress) return;
       setPlan(last.plan); setProjectId(last.plan.id); setScript(last.plan.input.script);
       setAspectRatio(`${last.plan.canvas.width === last.plan.canvas.height ? '1:1' : last.plan.canvas.width > last.plan.canvas.height ? '16:9' : '9:16'}`);
+      setTemplateId(resolvePackagingTemplate(last.plan.template.id, last.plan.template.captionStyle).id);
       setCaptionStyle(last.plan.template.captionStyle);
       setCaptionHighlight(last.plan.template.captionHighlight ?? 'word');
+      setCaptionPosition(last.plan.template.captionPosition ?? 'bottom');
+      setCaptionSize(last.plan.template.captionSize ?? 'standard');
       setSourceVideoPath(last.plan.input.sourceVideoPath); setVoiceId(last.plan.narration.voiceId);
       if (last.plan.input.mediaSourcePolicy) setMediaSourcePolicy(last.plan.input.mediaSourcePolicy);
       setAssetGroupId(last.plan.input.assetGroupId ?? '');
@@ -326,7 +377,9 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   }, [preview?.entryUrl]);
 
   const estimatedSeconds = useMemo(() => estimateDuration(script), [script]);
-  const working = Boolean(jobId) || exportPending || Boolean(exportJob) || bgmBusy || generatePending || captionBusy;
+  const working = Boolean(jobId) || exportPending || Boolean(exportJob) || bgmBusy || generatePending || captionBusy || templateBusy;
+  const activeTemplate = resolvePackagingTemplate(templateId, captionStyle);
+  const planTemplateId = plan ? resolvePackagingTemplate(plan.template.id, plan.template.captionStyle).id : undefined;
   const usingExternalTts = Boolean(externalTts?.enabled);
   const usingExternalLlm = Boolean(externalLlm?.enabled);
   const usingExternalVision = Boolean(externalLlm?.enabled && (externalLlm.visionEnabled || externalLlm.visionModel));
@@ -347,12 +400,19 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const audioDirty = !!plan && (bgmAsset !== (plan.bgm.enabled ? plan.bgm.assetId ?? '' : '') || bgmVolume !== plan.bgm.volume || bgmDucking !== plan.bgm.ducking ||
     narrationVolume !== plan.audio.narrationVolume || originalEnabled !== plan.audio.originalEnabled ||
     originalVolume !== plan.audio.originalVolume || originalDucking !== plan.audio.originalDucking);
+  const templateDirty = !!plan && (
+    templateId !== planTemplateId ||
+    captionStyle !== plan.template.captionStyle ||
+    captionPosition !== (plan.template.captionPosition ?? 'bottom') ||
+    captionSize !== (plan.template.captionSize ?? 'standard')
+  );
   const contentDirty = !plan || script.trim() !== plan.input.script ||
-    voiceId !== plan.narration.voiceId || sourceVideoPath !== plan.input.sourceVideoPath || captionStyle !== plan.template.captionStyle ||
+    voiceId !== plan.narration.voiceId || sourceVideoPath !== plan.input.sourceVideoPath ||
     aspectRatio !== (plan.canvas.width === plan.canvas.height ? '1:1' : plan.canvas.width > plan.canvas.height ? '16:9' : '9:16');
   const compositionDirty = contentDirty || captionHighlight !== (plan?.template.captionHighlight ?? 'word') || mediaPolicyDirty;
-  const needsGeneration = compositionDirty || audioDirty || !preview;
+  const needsGeneration = compositionDirty || audioDirty || templateDirty || !preview;
   const moreSummary = [
+    activeTemplate.name,
     selectedGroup ? `素材组: ${selectedGroup.name}` : '',
     mediaSourcePolicy === 'local-only' ? '仅本地' : '',
     plan && preview ? '音轨' : ''
@@ -406,6 +466,10 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       return;
     }
     if (modelsBlocked) return;
+    if (plan && preview && !compositionDirty && !audioDirty && templateDirty) {
+      await applyTemplate(templateId, captionStyle, captionPosition, captionSize);
+      return;
+    }
     if (plan && preview && !compositionDirty && audioDirty) { await applyAudio(); return; }
     if (!usingExternalTts && status.state === 'missing') { openDialog('settings'); return; }
     setGeneratePending(true);
@@ -414,7 +478,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setProgress({ jobId: 'pending', phase: 'drafting', progress: 0.01, message: '正在创建本地工程…' });
     try {
       const result = await desktop.generateComposition({
-        script, voiceId, aspectRatio, captionStyle, captionHighlight, sourceVideoPath,
+        script, voiceId, aspectRatio, templateId, captionStyle, captionHighlight, captionPosition, captionSize, sourceVideoPath,
         mediaSourcePolicy,
         assetGroupId: selectedGroup?.id,
         assetGroupMode: selectedGroup ? assetGroupMode : undefined,
@@ -424,6 +488,122 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     } catch (error) {
       setProgress({ jobId: 'failed', phase: 'error', progress: 0, message: error instanceof Error ? error.message : String(error), recoverable: true });
     } finally { setGeneratePending(false); }
+  }
+
+  function selectFormTemplate(nextId: PackagingTemplateId) {
+    const next = resolvePackagingTemplate(nextId);
+    setTemplateId(next.id);
+    setCaptionStyle(next.defaultCaptionStyle);
+    setTemplateError('');
+  }
+
+  async function applyTemplate(
+    nextId: PackagingTemplateId,
+    nextCaptionStyle?: GenerateCompositionRequest['captionStyle'],
+    nextCaptionPosition: CaptionPosition = captionPosition,
+    nextCaptionSize: CaptionSize = captionSize
+  ) {
+    const next = resolvePackagingTemplate(nextId);
+    const chosenCaption = nextCaptionStyle ?? next.defaultCaptionStyle;
+    setTemplateId(next.id);
+    setCaptionStyle(chosenCaption);
+    setCaptionPosition(nextCaptionPosition);
+    setCaptionSize(nextCaptionSize);
+    setTemplateError('');
+    if (!plan || !api()?.updateTemplate) return;
+    setTemplateBusy(true);
+    try {
+      const result = await api()!.updateTemplate(plan.id, {
+        templateId: next.id,
+        captionStyle: chosenCaption,
+        captionPosition: nextCaptionPosition,
+        captionSize: nextCaptionSize
+      });
+      setPlan(result.plan);
+      setPreview(result.preview);
+      setPreviewError(undefined);
+      setExportProgress(undefined);
+    } catch (error) {
+      setTemplateError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTemplateBusy(false);
+    }
+  }
+
+  function applyCreationPreset(id: string) {
+    setActivePresetId(id);
+    setPresetError('');
+    const preset = creationPresets.find(item => item.id === id);
+    if (!preset) return;
+    setTemplateId(preset.templateId);
+    setAspectRatio(preset.aspectRatio);
+    setVoiceId(preset.voiceId);
+    setPlaybackRate(preset.playbackRate);
+    setCaptionStyle(preset.captionStyle);
+    setCaptionHighlight(preset.captionHighlight);
+    setCaptionPosition(preset.captionPosition ?? 'bottom');
+    setCaptionSize(preset.captionSize ?? 'standard');
+    setBgmAsset(preset.bgmAssetId && assets.some(asset => asset.id === preset.bgmAssetId) ? preset.bgmAssetId : '');
+    setBgmVolume(preset.bgmVolume);
+    setBgmDucking(preset.bgmDucking);
+    updateMediaSourcePolicy(preset.mediaSourcePolicy);
+    if (preset.assetGroupId && assetGroups.some(group => group.id === preset.assetGroupId)) {
+      setAssetGroupId(preset.assetGroupId);
+      setAssetGroupMode(preset.assetGroupMode ?? 'prefer');
+    } else {
+      setAssetGroupId('');
+    }
+  }
+
+  async function saveCreationPreset() {
+    const desktop = api();
+    const trimmed = presetNameDraft.trim();
+    if (!desktop?.saveCreationPreset || !trimmed) return;
+    setPresetBusy(true);
+    setPresetError('');
+    try {
+      const saved = await desktop.saveCreationPreset({
+        name: trimmed,
+        templateId,
+        aspectRatio,
+        voiceId,
+        playbackRate,
+        captionStyle,
+        captionHighlight,
+        captionPosition,
+        captionSize,
+        bgmAssetId: bgmAsset || undefined,
+        bgmVolume,
+        bgmDucking,
+        mediaSourcePolicy,
+        assetGroupId: selectedGroup?.id,
+        assetGroupMode: selectedGroup ? assetGroupMode : undefined
+      });
+      setCreationPresets(current => [saved, ...current.filter(item => item.id !== saved.id)]);
+      setActivePresetId(saved.id);
+      setPresetNameDraft('');
+      setPresetSaveOpen(false);
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPresetBusy(false);
+    }
+  }
+
+  async function deleteCreationPreset(id: string) {
+    const desktop = api();
+    if (!desktop?.deleteCreationPreset || !id) return;
+    setPresetBusy(true);
+    setPresetError('');
+    try {
+      await desktop.deleteCreationPreset(id);
+      setCreationPresets(current => current.filter(item => item.id !== id));
+      if (activePresetId === id) setActivePresetId('');
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPresetBusy(false);
+    }
   }
 
   async function applyCaptions(edits?: Array<{ cueId: string; text: string }>) {
@@ -502,6 +682,98 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       setExportProgress(undefined);
       setCandidateSceneId(undefined);
     } finally { setReplacingScene(undefined); }
+  }
+
+  async function updateSceneMotion(sceneId: string, motion: EditPlan['scenes'][number]['visual']['motion']) {
+    if (!projectId || !api()?.updateScene) return;
+    setReplacingScene(sceneId);
+    try {
+      const result = await api()!.updateScene(projectId, sceneId, { motion });
+      setPlan(result.plan);
+      setPreview(result.preview);
+      setPreviewError(undefined);
+      setExportProgress(undefined);
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReplacingScene(undefined);
+    }
+  }
+
+  function applyLoadedProject(loaded: { plan: EditPlan; preview?: Preview }) {
+    setPlan(loaded.plan);
+    setProjectId(loaded.plan.id);
+    setScript(loaded.plan.input.script);
+    setAspectRatio(`${loaded.plan.canvas.width === loaded.plan.canvas.height ? '1:1' : loaded.plan.canvas.width > loaded.plan.canvas.height ? '16:9' : '9:16'}`);
+    setTemplateId(resolvePackagingTemplate(loaded.plan.template.id, loaded.plan.template.captionStyle).id);
+    setCaptionStyle(loaded.plan.template.captionStyle);
+    setCaptionHighlight(loaded.plan.template.captionHighlight ?? 'word');
+    setCaptionPosition(loaded.plan.template.captionPosition ?? 'bottom');
+    setCaptionSize(loaded.plan.template.captionSize ?? 'standard');
+    setSourceVideoPath(loaded.plan.input.sourceVideoPath);
+    setVoiceId(loaded.plan.narration.voiceId);
+    if (loaded.plan.input.mediaSourcePolicy) setMediaSourcePolicy(loaded.plan.input.mediaSourcePolicy);
+    setAssetGroupId(loaded.plan.input.assetGroupId ?? '');
+    setAssetGroupMode(loaded.plan.input.assetGroupMode ?? 'prefer');
+    setPreview(loaded.preview);
+    setPreviewError(undefined);
+    setProgress(undefined);
+    setExportProgress(undefined);
+  }
+
+  async function openHistoryProject(id: string) {
+    if (!api()?.openProject) return;
+    setProjectsBusy(true); setProjectsError('');
+    try {
+      const loaded = await api()!.openProject(id);
+      applyLoadedProject(loaded);
+      openDialog();
+    } catch (error) {
+      setProjectsError(error instanceof Error ? error.message : String(error));
+    } finally { setProjectsBusy(false); }
+  }
+
+  async function deleteHistoryProject(id: string) {
+    if (!api()?.deleteProject) return;
+    setProjectsBusy(true); setProjectsError('');
+    try {
+      await api()!.deleteProject(id);
+      if (projectId === id) {
+        setPlan(undefined); setProjectId(undefined); setPreview(undefined); setProgress(undefined); setExportProgress(undefined);
+      }
+      await refreshProjects();
+    } catch (error) {
+      setProjectsError(error instanceof Error ? error.message : String(error));
+    } finally { setProjectsBusy(false); }
+  }
+
+  async function startNewProject() {
+    await api()?.newProject?.().catch(() => undefined);
+    setPlan(undefined); setProjectId(undefined); setPreview(undefined); setProgress(undefined);
+    setExportProgress(undefined); setPreviewError(undefined);
+    setScript('');
+    setSourceVideoPath(undefined); setOriginalEnabled(false);
+    openDialog();
+  }
+
+  async function clearWorkspaceCache(scope: 'temp' | 'history') {
+    if (!api()?.clearWorkspaceCache) return;
+    setCacheBusy(true); setCacheError(''); setCacheNotice(''); setProjectsError('');
+    try {
+      const result = await api()!.clearWorkspaceCache(scope);
+      setCacheNotice(`${result.message}${result.freedBytes > 0 ? `（释放 ${formatStorageSize(result.freedBytes)}）` : ''}`);
+      setConfirmClearHistory(false);
+      if (scope === 'history') {
+        setPlan(undefined); setProjectId(undefined); setPreview(undefined); setProgress(undefined); setExportProgress(undefined);
+      }
+      await Promise.all([
+        api()?.workspaceCacheInfo?.().then(setCacheInfo),
+        refreshProjects()
+      ]);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setCacheError(msg); setProjectsError(msg);
+    } finally { setCacheBusy(false); }
   }
 
   async function configure() {
@@ -828,6 +1100,56 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
         <button className="more-toggle" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}><Settings2 size={15}/> 更多设置{moreSummary ? ` · ${moreSummary}` : ''} <ChevronDown size={15}/></button>
         {moreOpen && <div className="settings-grid">
+          <div className="template-picker-card">
+            <div className="template-picker-head">
+              <b>成片视觉包装模板</b>
+              <span>{activeTemplate.englishName}</span>
+            </div>
+            <div className="template-pill-row" role="radiogroup" aria-label="成片视觉包装模板">
+              {PACKAGING_TEMPLATES.map(item => <button key={item.id} type="button" role="radio"
+                aria-checked={templateId === item.id}
+                className={`template-pill ${templateId === item.id ? 'is-active' : ''}`}
+                disabled={working}
+                title={item.summary}
+                onClick={() => selectFormTemplate(item.id)}>
+                <span className="template-dot" style={{ background: item.accent }}/>
+                <span>{item.name}</span>
+              </button>)}
+            </div>
+          </div>
+
+          <div className="preset-bar-card">
+            <div className="preset-bar-head">
+              <b><Bookmark size={13}/> 我的创作预设</b>
+              <button type="button" className="text-action" disabled={working || presetBusy}
+                onClick={() => { setPresetSaveOpen(open => !open); setPresetError(''); }}>
+                {presetSaveOpen ? '取消' : '保存当前配置'}
+              </button>
+            </div>
+            <div className="preset-bar-row">
+              <select aria-label="选择我的创作预设" disabled={working || presetBusy} value={activePresetId}
+                onChange={event => applyCreationPreset(event.target.value)}>
+                <option value="">{creationPresets.length ? '选择已保存的创作预设…' : '暂无已保存预设'}</option>
+                {creationPresets.map(preset => <option key={preset.id} value={preset.id}>
+                  {preset.name} · {resolvePackagingTemplate(preset.templateId, preset.captionStyle).name} ({preset.aspectRatio})
+                </option>)}
+              </select>
+              {activePresetId && <button type="button" className="preset-delete-btn" title="删除该预设" aria-label="删除该预设"
+                disabled={working || presetBusy} onClick={() => void deleteCreationPreset(activePresetId)}>
+                <Trash2 size={14}/>
+              </button>}
+            </div>
+            {presetSaveOpen && <div className="preset-save-row">
+              <input value={presetNameDraft} maxLength={40} disabled={presetBusy}
+                placeholder="输入预设名称，如：我的科普模板"
+                onChange={event => setPresetNameDraft(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void saveCreationPreset(); } }}/>
+              <button type="button" className="preset-save-btn" disabled={presetBusy || !presetNameDraft.trim()}
+                onClick={() => void saveCreationPreset()}>{presetBusy ? '保存中…' : '保存'}</button>
+            </div>}
+            {presetError && <p className="field-error" role="alert">{presetError}</p>}
+          </div>
+
           <label><span>音色</span>{usingExternalTts ? (
             <div className="external-voice-note">
               <span>外部 TTS：{externalTts?.model} · {externalTts?.voice}</span>
@@ -843,6 +1165,16 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           <label><span>画幅</span><select disabled={working} value={aspectRatio} onChange={event => setAspectRatio(event.target.value as typeof aspectRatio)}><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
           <label><span>字幕风格</span><select disabled={working} value={captionStyle} onChange={event => setCaptionStyle(event.target.value as typeof captionStyle)}><option value="commerce-bold">电商强调</option><option value="opinion-clean">观点口播</option><option value="brand-minimal">品牌极简</option><option value="info-card">信息卡片</option></select></label>
           <label><span>字幕高亮</span><select aria-label="字幕高亮粒度" disabled={working} value={captionHighlight} onChange={event => setCaptionHighlight(event.target.value as typeof captionHighlight)}><option value="none">无动态高亮</option><option value="word">按词高亮</option><option value="phrase">按短语高亮</option></select></label>
+          <label><span>字幕位置</span><select aria-label="字幕位置" disabled={working} value={captionPosition} onChange={event => {
+            const next = event.target.value as CaptionPosition;
+            setCaptionPosition(next);
+            if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, next, captionSize);
+          }}><option value="bottom">底部安全区</option><option value="center">画面居中</option><option value="top">顶部安全区</option></select></label>
+          <label><span>字幕字号</span><select aria-label="字幕字号" disabled={working} value={captionSize} onChange={event => {
+            const next = event.target.value as CaptionSize;
+            setCaptionSize(next);
+            if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, captionPosition, next);
+          }}><option value="compact">紧凑（小）</option><option value="standard">标准</option><option value="large">醒目（大）</option></select></label>
           <div className="media-pool-controls">
             <div className="media-pool-header">
               <b>素材池与来源</b>
@@ -850,15 +1182,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
                 <FolderPlus size={13}/> {folderImportBusy ? '正在导入…' : '导入文件夹'}
               </button>}
             </div>
-            <div className="media-pool-grid">
-              <label>
+            <div className={`media-pool-grid ${assetGroups.length === 0 ? 'is-single' : ''}`}>
+              {assetGroups.length > 0 && <label>
                 <span>指定素材组</span>
                 <select aria-label="指定素材组" disabled={working || folderImportBusy} value={selectedGroup?.id ?? ''}
                   onChange={event => { setAssetGroupId(event.target.value); setFolderImportError(''); }}>
                   <option value="">全部本地素材（默认）</option>
                   {assetGroups.map(group => <option key={group.id} value={group.id}>{group.name}（{group.visualCount} 个画面）</option>)}
                 </select>
-              </label>
+              </label>}
               <label>
                 <span>素材来源策略</span>
                 <select aria-label="素材来源策略" disabled={working} value={mediaSourcePolicy}
@@ -891,7 +1223,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
         <div className="primary-row">
           {jobId && <button className="cancel-button" onClick={() => api()?.cancelComposition(jobId)}><Square size={14} fill="currentColor"/> 取消生成</button>}
-          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || modelsBlocked || !script.trim()} onClick={() => void generate()}><WandSparkles size={18}/>{modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : bgmBusy ? '正在应用音轨…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
+          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || modelsBlocked || !script.trim()} onClick={() => void generate()}><WandSparkles size={18}/>{modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : templateBusy ? '正在切换模板…' : bgmBusy ? '正在应用音轨…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
         </div>
       </section>
 
@@ -909,6 +1241,24 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           <ol className="stage-list">{stages.map((stage, index) => <li key={stage.phase} className={index < activeStage || progress.phase === 'complete' ? 'done' : index === activeStage ? 'active' : ''}>{stage.label}</li>)}</ol>
         </div>}
 
+        {plan && preview && <div className="preview-template-bar" aria-label="成片包装模板无损切换">
+          <div className="preview-template-head">
+            <span>包装模板</span>
+            {templateBusy && <small>正在切换预览…</small>}
+          </div>
+          <div className="template-pill-row">
+            {PACKAGING_TEMPLATES.map(item => <button key={item.id} type="button"
+              className={`template-pill ${planTemplateId === item.id ? 'is-active' : ''}`}
+              disabled={working || !!replacingScene}
+              title={item.summary}
+              onClick={() => void applyTemplate(item.id)}>
+              <span className="template-dot" style={{ background: item.accent }}/>
+              <span>{item.name}</span>
+            </button>)}
+          </div>
+          {templateError && <p className="field-error" role="alert">{templateError}</p>}
+        </div>}
+
         {plan && preview && <label className="preview-speed">成片倍速
           <select aria-label="成片倍速" value={playbackRate} disabled={working || !!replacingScene || compositionDirty} onChange={event => void applyAudio(Number(event.target.value))}>
             {[.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
@@ -919,7 +1269,6 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           <div className="caption-controls"><span>字幕高亮：{captionHighlight === 'phrase' ? '按短语' : captionHighlight === 'word' ? '按词' : '关闭'}</span>
             <button disabled={working || !!replacingScene || contentDirty} onClick={() => void applyCaptions()}>更新字幕高亮</button>
             <button disabled={working || !!replacingScene || contentDirty} onClick={() => { setCaptionEditor(true); setCaptionError(''); setCaptionEdits({}); }}>编辑字幕分组</button>
-            <small>更新字幕无需重新生成旁白</small>
           </div>
           {captionError && !captionEditor && <p className="field-error" role="alert">{captionError}</p>}
           <div className="export-actions" role="group" aria-label="导出文件">
@@ -945,13 +1294,31 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       </section>
       {plan && <aside className="storyboard" aria-label="分镜列表">
         <div className="storyboard-title"><span>分镜卡片</span></div>
-        <div className="scene-list">{plan.scenes.map((scene, index) => <article key={scene.id} className="scene-card">
-          <span className="scene-number">{String(index + 1).padStart(2, '0')}</span>
-          <span className="scene-type">{scene.visual.type === 'kinetic-text' ? <Sparkles size={14}/> : scene.visual.type === 'image' ? <Image size={14}/> : <Video size={14}/>}</span>
-          <div><b>{scene.script}</b><small>成片 {compositionSeconds(scene.startMs)}–{compositionSeconds(scene.endMs)} 秒 · {scene.visual.type === 'source' ? `原视频 ${((scene.visual.sourceInMs ?? 0) / 1000).toFixed(1)}–${((scene.visual.sourceOutMs ?? 0) / 1000).toFixed(1)} 秒` : scene.visual.type === 'kinetic-text' && originalVideoDurationMs && scene.startMs >= originalVideoDurationMs ? '原视频结束后的补画面' : scene.visual.type}{index > 0 && scene.visual.assetId && scene.visual.assetId === plan.scenes[index - 1].visual.assetId &&
-            (scene.visual.type === 'image' || scene.visual.sourceInMs === plan.scenes[index - 1].visual.sourceOutMs) ? ' · 延续上一画面' : ''}</small>{scene.visual.type === 'source' && scene.visual.sourceMatch && <small title={scene.visual.sourceMatch.reason}>选段依据：{scene.visual.sourceMatch.reason}</small>}</div>
-          <button onClick={() => setCandidateSceneId(scene.id)} disabled={working || Boolean(replacingScene)}><RefreshCw size={14}/> 换画面</button>
-        </article>)}</div>
+        <div className="scene-list">{plan.scenes.map((scene, index) => {
+          const boundAsset = scene.visual.assetId ? assets.find(asset => asset.id === scene.visual.assetId) : undefined;
+          return <article key={scene.id} className="scene-card">
+            <span className="scene-number">{String(index + 1).padStart(2, '0')}</span>
+            <span className={`scene-type ${boundAsset?.thumbnailPath ? 'has-thumb' : ''}`}>
+              {boundAsset?.thumbnailPath
+                ? <img className="scene-thumb" loading="lazy" src={`voxweave-library://${boundAsset.id}/thumbnail`} alt=""/>
+                : scene.visual.type === 'kinetic-text' ? <Sparkles size={14}/> : scene.visual.type === 'image' ? <Image size={14}/> : <Video size={14}/>}
+            </span>
+            <div><b>{scene.script}</b><small>成片 {compositionSeconds(scene.startMs)}–{compositionSeconds(scene.endMs)} 秒 · {scene.visual.type === 'source' ? `原视频 ${((scene.visual.sourceInMs ?? 0) / 1000).toFixed(1)}–${((scene.visual.sourceOutMs ?? 0) / 1000).toFixed(1)} 秒` : scene.visual.type === 'kinetic-text' && originalVideoDurationMs && scene.startMs >= originalVideoDurationMs ? '原视频结束后的补画面' : scene.visual.type === 'kinetic-text' && scene.visual.slide ? `知识图文 · ${slideLayoutLabels[scene.visual.slide.layout]}` : scene.visual.type === 'kinetic-text' ? '动态文字' : scene.visual.type}{index > 0 && scene.visual.assetId && scene.visual.assetId === plan.scenes[index - 1].visual.assetId &&
+              (scene.visual.type === 'image' || scene.visual.sourceInMs === plan.scenes[index - 1].visual.sourceOutMs) ? ' · 延续上一画面' : ''}</small>{scene.visual.type === 'source' && scene.visual.sourceMatch && <small title={scene.visual.sourceMatch.reason}>选段依据：{scene.visual.sourceMatch.reason}</small>}</div>
+            <div className="scene-card-actions">
+              <button onClick={() => setCandidateSceneId(scene.id)} disabled={working || Boolean(replacingScene)}><RefreshCw size={13}/> 换画面</button>
+              {scene.visual.type !== 'kinetic-text' && <select aria-label="分镜运镜" className="scene-motion-select"
+                value={scene.visual.motion} disabled={working || Boolean(replacingScene)}
+                onChange={event => void updateSceneMotion(scene.id, event.target.value as EditPlan['scenes'][number]['visual']['motion'])}>
+                <option value="none">无运镜</option>
+                <option value="slow-zoom-in">缓慢推进</option>
+                <option value="slow-zoom-out">缓慢拉远</option>
+                <option value="pan-left">缓慢左移</option>
+                <option value="pan-right">缓慢右移</option>
+              </select>}
+            </div>
+          </article>;
+        })}</div>
       </aside>}
     </main>
 
@@ -982,6 +1349,46 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         {cloneError && <p className="field-error" role="alert">{cloneError}</p>}
         <button className="modal-primary" disabled={cloneBusy || !cloneName.trim() || !cloneReference} onClick={createClone}>{cloneBusy ? '正在克隆…' : '创建并使用音色'}</button>
       </div>}
+    </Modal>}
+
+    {projectsOpen && <Modal title="历史工程" subtitle="切换既往成片、新建空白工程或清理历史缓存。" close={() => openDialog()} wide>
+      <div className="projects-drawer">
+        <div className="projects-toolbar">
+          <button type="button" className="modal-primary" disabled={working || projectsBusy} onClick={() => void startNewProject()}>
+            <Plus size={14}/> 新建空白工程
+          </button>
+          {projectsList.length > 0 && !confirmClearHistory && <button type="button" className="secondary-button" disabled={working || projectsBusy || cacheBusy}
+            onClick={() => setConfirmClearHistory(true)}>
+            <Trash2 size={14}/> 清空全部历史
+          </button>}
+        </div>
+        {confirmClearHistory && <div className="projects-confirm">
+          <span>清空全部 {projectsList.length} 个历史工程与渲染缓存？本地素材库与已导出成品不受影响。</span>
+          <div>
+            <button type="button" className="preset-delete-btn is-text" disabled={cacheBusy} onClick={() => void clearWorkspaceCache('history')}>确认清空</button>
+            <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => setConfirmClearHistory(false)}>取消</button>
+          </div>
+        </div>}
+        {projectsError && <p className="field-error" role="alert">{projectsError}</p>}
+        {cacheNotice && <p role="status">{cacheNotice}</p>}
+        {projectsList.length === 0 ? <p className="projects-empty">暂无历史工程。生成新视频后会自动保存在这里。</p>
+          : <div className="projects-list">{projectsList.map(item => <article key={item.id} className={`project-row ${item.id === projectId ? 'is-current' : ''}`}>
+            <div className="project-row-main">
+              <b>{item.title}{item.id === projectId && <em>当前</em>}</b>
+              <small>
+                {resolvePackagingTemplate(item.templateId).name} · {item.aspectRatio} · {item.sceneCount} 个分镜 · R{item.revision} · {formatStorageSize(item.sizeBytes)} · {new Date(item.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+              </small>
+            </div>
+            <div className="project-row-actions">
+              <button type="button" className="secondary-button" disabled={working || projectsBusy || item.id === projectId}
+                onClick={() => void openHistoryProject(item.id)}>{item.id === projectId ? '已打开' : '打开'}</button>
+              <button type="button" className="preset-delete-btn" title="删除工程" aria-label={`删除工程 ${item.title}`}
+                disabled={working || projectsBusy} onClick={() => void deleteHistoryProject(item.id)}>
+                <Trash2 size={14}/>
+              </button>
+            </div>
+          </article>)}</div>}
+      </div>
     </Modal>}
 
     {libraryView && <Modal title="素材库" subtitle={libraryView === 'audio' ? '导入音频后，回到背景音乐下拉框选择配乐' : '整理画面、图片与声音，两种创作模式都可以使用。'} close={() => openDialog()} wide workspace>
@@ -1078,6 +1485,31 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
             {storageError && <p className="field-error" role="alert">{storageError}</p>}
             {modelImportError && <p className="field-error" role="alert">{modelImportError}</p>}
             {modelImportNotice && <p role="status">{modelImportNotice}</p>}
+          </div>
+        </Feature>}
+        {cacheInfo && <Feature title="历史工程与临时缓存清理" description="清理过往预览副本、导出临时目录与历史工程（不影响本地素材库、模型与已导出的成品文件）。"
+          status={`${cacheInfo.projectCount} 个工程 · ${formatStorageSize(cacheInfo.totalBytes)}`} ready>
+          <div className="storage-card">
+            <div className="storage-row">
+              <div>
+                <b>工作区存储占用</b>
+                <small>文案工程 {formatStorageSize(cacheInfo.projectsBytes)} · 临时分析/旁白缓存 {formatStorageSize(cacheInfo.cacheBytes)} · 口播工程 {formatStorageSize(cacheInfo.talkProjectsBytes)}</small>
+              </div>
+            </div>
+            <div className="model-actions">
+              <button type="button" className="secondary-button" disabled={cacheBusy || working} onClick={() => void clearWorkspaceCache('temp')}>
+                {cacheBusy ? '正在清理…' : '一键清理临时缓存'}
+              </button>
+              {!confirmClearHistory ? <button type="button" className="secondary-button" disabled={cacheBusy || working || cacheInfo.projectCount === 0}
+                onClick={() => setConfirmClearHistory(true)}>
+                <Trash2 size={14}/> 清空全部历史工程
+              </button> : <>
+                <button type="button" className="preset-delete-btn is-text" disabled={cacheBusy || working} onClick={() => void clearWorkspaceCache('history')}>确认清空历史</button>
+                <button type="button" className="secondary-button" disabled={cacheBusy} onClick={() => setConfirmClearHistory(false)}>取消</button>
+              </>}
+            </div>
+            {cacheNotice && <p role="status">{cacheNotice}</p>}
+            {cacheError && <p className="field-error" role="alert">{cacheError}</p>}
           </div>
         </Feature>}
         <Feature title="本地 / 外部 TTS API（轻量设备推荐）" description="兼容 AudioCpp-Desktop、qwentts.cpp（tts-server）等 OpenAI /v1/audio/speech 接口。CPU 或 2–4 GB 显存设备可流畅运行，启用后无需下载 4.5 GB 内置旁白模型。"

@@ -369,48 +369,6 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         checked={assets.length > 0 && assets.every(asset => selected.includes(asset.id))}
         onChange={event => selectAssets(event.target.checked ? assets.map(asset => asset.id) : [])}/> 选择当前结果</label>
         <span>已选 {selected.length} · 显示 {assets.length}{assets.length === 100 ? '（请用关键词缩小范围）' : ''}</span></div>
-      {selected.length > 0 && <div className="library-selection-actions">
-        {selected.length > 1 && <form className="library-batch-tags" onSubmit={event => {
-          event.preventDefault();
-          appendBatchTags();
-        }}>
-          <label>批量追加标签<input value={batchTags} disabled={!!busy} maxLength={1000}
-            onChange={event => setBatchTags(event.target.value)} placeholder="用逗号分隔，例如：城市，夜景"/></label>
-          <button type="submit" disabled={!!busy || !splitTags(batchTags).length}>为 {selected.length} 条追加</button>
-        </form>}
-        {Boolean(api().createAssetGroup) && <form className="library-batch-group" onSubmit={event => {
-          event.preventDefault();
-          void assignSelectedToGroup();
-        }}>
-          <label>归入素材组
-            <select aria-label="选择目标素材组" value={assignGroupId} disabled={!!busy} onChange={event => setAssignGroupId(event.target.value)}>
-              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-              <option value="__new__">+ 新建素材组…</option>
-            </select>
-          </label>
-          {assignGroupId === '__new__' && <input value={newGroupName} maxLength={80} disabled={!!busy} aria-label="新素材组名称"
-            onChange={event => setNewGroupName(event.target.value)} placeholder="输入新素材组名称，例如：产品实拍"/>}
-          <button type="submit" disabled={!!busy || (assignGroupId === '__new__' && !newGroupName.trim())}>
-            {assignGroupId === '__new__' ? `新建并归入 ${selected.length} 条` : `归入 ${selected.length} 条`}
-          </button>
-          {activeGroup && <button type="button" disabled={!!busy} onClick={() => void removeSelectedFromCurrentGroup()}>移出当前分组</button>}
-        </form>}
-        <div className="library-toolbar">
-          {Boolean(api().visionTagAssets) && selectedVisualIds.length > 0 && <button type="button" className="library-vision-btn" disabled={!!busy || visionRunning}
-            onClick={() => void startVisionTagging({ ids: selectedVisualIds })}>
-            <Sparkles size={15} aria-hidden="true"/> AI 识图（{selectedVisualIds.length}）
-          </button>}
-          <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={15} aria-hidden="true"/> 重新自动标记</button>
-          <button className="library-danger-btn" disabled={!!busy} onClick={() => setConfirmRemove(true)}><Trash2 size={15} aria-hidden="true"/> 移出素材库</button>
-        </div>
-        {confirmRemove && <div className="library-confirm"><span>移出 {selected.length} 个索引？原文件保留，引用这些素材的工程后续可能无法重新生成。</span><button className="library-danger-btn" disabled={!!busy} onClick={() => run('移出素材…', async () => {
-          await api().removeAssets(selected);
-          selectAssets([]);
-          if (previewId && selected.includes(previewId)) showPreview();
-          if (tagEditor && selected.includes(tagEditor.id)) setTagEditor(undefined);
-          await refresh();
-        })}>确认移出</button><button onClick={() => setConfirmRemove(false)}>取消</button></div>}
-      </div>}
       {preview && <div className="asset-preview">
         <div><b>{preview.name}</b><button type="button" onClick={() => showPreview()}>关闭预览</button></div>
         {preview.type === 'image' ? <img src={`voxweave-library://${preview.id}/media`} alt={preview.name}/>
@@ -447,7 +405,19 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
             ].filter(Boolean).join(' · ')}
           </small>
           {asset.visualDescription && <p className="asset-vision-desc" title={asset.visualDescription}>{asset.visualDescription}</p>}
-          <div className="asset-tags">{asset.tags.slice(0, 6).map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : asset.visualTags?.includes(tag) ? 'asset-tag-vision' : undefined}>{tag}</span>)}</div>
+          {(() => {
+            const orderedTags = [...new Set([
+              ...asset.manualTags,
+              ...(asset.visualTags ?? []),
+              ...asset.tags
+            ])];
+            const visibleTags = orderedTags.slice(0, 6);
+            const hiddenTags = orderedTags.slice(6);
+            return <div className="asset-tags">
+              {visibleTags.map(tag => <span key={tag} className={asset.manualTags.includes(tag) ? 'asset-tag-manual' : asset.visualTags?.includes(tag) ? 'asset-tag-vision' : undefined}>{tag}</span>)}
+              {hiddenTags.length > 0 && <span className="asset-tag-more" title={`其余 ${hiddenTags.length} 个标签：${hiddenTags.join('、')}`}>+{hiddenTags.length}</span>}
+            </div>;
+          })()}
           {asset.license.source === 'openverse' && <details className="music-credits"><summary>许可与署名</summary><p>{asset.license.note}</p>
             {asset.license.licenseUrl && <button type="button" className="asset-link-btn" onClick={() => run('打开许可…', () => api().openSource(asset.license.licenseUrl!))}>查看许可</button>}
           </details>}
@@ -461,6 +431,54 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         </div>
       </article>)}</div>
       {!assets.length && <p className="library-empty">{type === 'audio' ? <>还没有匹配的音频。点击「批量导入」添加本地 BGM，或<button onClick={() => setTab('music')}>搜索免费音乐</button>。</> : '还没有匹配的素材。导入本地视频、图片或 BGM，或者切换到在线素材搜索。'}</p>}
+      {selected.length > 0 && <div className="library-selection-actions" role="region" aria-label="已选素材批量操作">
+        <div className="library-dock-head">
+          <span>已选择 <b>{selected.length}</b> 条素材</span>
+          <div className="library-dock-actions">
+            {Boolean(api().visionTagAssets) && selectedVisualIds.length > 0 && <button type="button" className="library-vision-btn" disabled={!!busy || visionRunning}
+              onClick={() => void startVisionTagging({ ids: selectedVisualIds })}>
+              <Sparkles size={14} aria-hidden="true"/> AI 识图（{selectedVisualIds.length}）
+            </button>}
+            <button disabled={!!busy} onClick={() => run('生成自动标签…', async () => { await api().autoTagAssets(selected); await refresh(); setNotice('自动标签已更新，人工标签保留'); })}><WandSparkles size={14} aria-hidden="true"/> 重新自动标记</button>
+            <button className="library-danger-btn" disabled={!!busy} onClick={() => setConfirmRemove(true)}><Trash2 size={14} aria-hidden="true"/> 移出素材库</button>
+            <button type="button" className="text-action" disabled={!!busy} onClick={() => selectAssets([])}>取消选择</button>
+          </div>
+        </div>
+        {(selected.length > 1 || Boolean(api().createAssetGroup)) && <div className="library-dock-forms">
+          {selected.length > 1 && <form className="library-batch-tags" onSubmit={event => {
+            event.preventDefault();
+            appendBatchTags();
+          }}>
+            <label>批量追加标签<input value={batchTags} disabled={!!busy} maxLength={1000}
+              onChange={event => setBatchTags(event.target.value)} placeholder="用逗号分隔，例如：城市，夜景"/></label>
+            <button type="submit" disabled={!!busy || !splitTags(batchTags).length}>为 {selected.length} 条追加</button>
+          </form>}
+          {Boolean(api().createAssetGroup) && <form className="library-batch-group" onSubmit={event => {
+            event.preventDefault();
+            void assignSelectedToGroup();
+          }}>
+            <label>归入素材组
+              <select aria-label="选择目标素材组" value={assignGroupId} disabled={!!busy} onChange={event => setAssignGroupId(event.target.value)}>
+                {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+                <option value="__new__">+ 新建素材组…</option>
+              </select>
+            </label>
+            {assignGroupId === '__new__' && <input value={newGroupName} maxLength={80} disabled={!!busy} aria-label="新素材组名称"
+              onChange={event => setNewGroupName(event.target.value)} placeholder="输入新素材组名称，例如：产品实拍"/>}
+            <button type="submit" disabled={!!busy || (assignGroupId === '__new__' && !newGroupName.trim())}>
+              {assignGroupId === '__new__' ? `新建并归入 ${selected.length} 条` : `归入 ${selected.length} 条`}
+            </button>
+            {activeGroup && <button type="button" disabled={!!busy} onClick={() => void removeSelectedFromCurrentGroup()}>移出当前分组</button>}
+          </form>}
+        </div>}
+        {confirmRemove && <div className="library-confirm"><span>移出 {selected.length} 个索引？原文件保留，引用这些素材的工程后续可能无法重新生成。</span><button className="library-danger-btn" disabled={!!busy} onClick={() => run('移出素材…', async () => {
+          await api().removeAssets(selected);
+          selectAssets([]);
+          if (previewId && selected.includes(previewId)) showPreview();
+          if (tagEditor && selected.includes(tagEditor.id)) setTagEditor(undefined);
+          await refresh();
+        })}>确认移出</button><button onClick={() => setConfirmRemove(false)}>取消</button></div>}
+      </div>}
     </> : tab === 'online' ? <>
       <OnlineSourceBanner source={result?.source} sources={sources} types={[onlineType]} onSettings={onOnlineSettings}/>
       <form className="library-toolbar" onSubmit={event => { event.preventDefault(); if (!busy && query.trim()) void searchOnline(); }}>

@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { exportAss, exportSrt } from './composition/subtitle-export.js';
 import { QwenEngine, type EngineConfig } from './engine.js';
 import { planDraft } from './composition/planner.js';
-import { EditPlanStore } from './composition/project-store.js';
+import { directorySizeBytes, EditPlanStore } from './composition/project-store.js';
 import { NarrationService } from './composition/narration.js';
 import { QwenNarrationSynthesizer } from './composition/qwen-narration.js';
 import { ExternalTtsNarrationSynthesizer, normalizeExternalTtsBaseUrl, testExternalTtsConnection } from './composition/external-tts.js';
@@ -43,7 +43,18 @@ import {
 } from '../shared/model-downloads.js';
 import { DraftPlanRequestSchema, EditPlanSchema, type EditPlan } from '../shared/edit-plan.js';
 import { CaptionHighlightSchema } from '../shared/edit-plan.js';
+import {
+  CaptionPositionSchema,
+  CaptionSizeSchema,
+  CaptionStyleSchema,
+  CreationPresetSchema,
+  PackagingTemplateIdSchema,
+  resolvePackagingTemplate,
+  SaveCreationPresetInputSchema,
+  type CreationPreset
+} from '../shared/templates.js';
 import { updateCaptionHighlight } from './composition/caption-editing.js';
+import { applyKnowledgeSlides, planKnowledgeSlides } from './composition/slide-planner.js';
 import {
   AssetSearchFilterSchema, AssetTypeSchema, CreateAssetGroupSchema, ImportAssetRequestSchema,
   RenameAssetGroupSchema, SearchAssetsRequestSchema, UpdateAssetGroupMembersSchema, UpdateTagsSchema,
@@ -102,6 +113,7 @@ interface Settings extends EngineConfig {
   externalLlmKeyEncrypted?: string;
   sceneModelPath?: string; sceneModelEnabled?: boolean;
   recentVisualAssetIds?: string[];
+  creationPresets?: CreationPreset[];
   ttsSetupVersion?: string;
 }
 const settings = new Store<Settings>({ name: 'settings', defaults: {} });
@@ -573,7 +585,7 @@ function createWindow(): void {
   const window = new BrowserWindow({
     width: 1480, height: 920, minWidth: 960, minHeight: 680,
     backgroundColor: '#0c0d10', titleBarStyle: 'hidden', icon,
-    titleBarOverlay: { color: '#0c0d10', symbolColor: '#92959d', height: 42 }, show: false,
+    titleBarOverlay: { color: '#101115', symbolColor: '#92959d', height: 41 }, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   window.once('ready-to-show', () => {
@@ -1115,7 +1127,31 @@ if (cliMode) {
         // Missing analysis never silently falls back to a blind temporal montage.
         sourceContent = { index: { version: SOURCE_CONTENT_VERSION, candidates: [], speech: [], speechReliable: false, warnings: [] }, matches: {} };
       }
-      if (hasScenePlanner) {
+      const targetTemplate = resolvePackagingTemplate(plan.template.id, plan.template.captionStyle);
+      const pureKnowledgeSlides = targetTemplate.prefersKnowledgeSlides && !plan.input.sourceVideoPath && !plan.input.assetGroupId;
+      if (pureKnowledgeSlides) {
+        if (hasScenePlanner) {
+          emit('drafting', 0.045, externalLlm ? '正在通过外部 LLM 提炼知识科普动态图文版式…' : '正在提炼知识科普动态图文版式…');
+          try {
+            const plannedSlides = await planKnowledgeSlides(plan, scenePlanner, controller.signal);
+            plan = applyKnowledgeSlides(plan, plannedSlides);
+            plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString() });
+            await editPlans.save(plan);
+            emit('drafting', 0.05, `已为 ${plan.scenes.length} 个分镜编排知识科普图文版式`, { plan });
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            const warning = `图文编排模型暂不可用，已使用结构化规则版式：${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+            plan = applyKnowledgeSlides(plan);
+            plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString(), warnings: [warning] });
+            await editPlans.save(plan);
+            emit('drafting', 0.05, warning);
+          }
+        } else {
+          plan = applyKnowledgeSlides(plan);
+          plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString() });
+          await editPlans.save(plan);
+        }
+      } else if (hasScenePlanner) {
         emit('drafting', 0.045, externalLlm ? '正在通过外部 LLM 理解文案并规划分镜…' : '正在理解文案并规划分镜画面…');
         try {
           sceneIntents = await scenePlanner.plan(plan, controller.signal);
@@ -1278,7 +1314,8 @@ if (cliMode) {
   ipcMain.handle('composition:resume-last', async () => {
     const projectId = settings.get('lastProjectId');
     if (!projectId) return null;
-    const plan = await editPlans.read(projectId);
+    let plan: EditPlan;
+    try { plan = await editPlans.read(projectId); } catch { settings.delete('lastProjectId'); return null; }
     if (projectLocks.has(projectId)) return { plan };
     if (!['resolved', 'complete', 'rendering'].includes(plan.status)) return { plan };
     if (plan.status === 'rendering') {
@@ -1288,6 +1325,122 @@ if (cliMode) {
     }
     if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
     return preparePreview(plan);
+  });
+  ipcMain.handle('composition:list-projects', () => editPlans.list());
+  ipcMain.handle('composition:open-project', async (_event, idValue: unknown) => {
+    const projectId = projectIdSchema.parse(idValue);
+    const plan = await editPlans.read(projectId);
+    settings.set('lastProjectId', projectId);
+    if (projectLocks.has(projectId) || !['resolved', 'complete', 'rendering'].includes(plan.status)) return { plan };
+    if (plan.status === 'rendering') {
+      const recovered = EditPlanSchema.parse({ ...plan, status: 'resolved', revision: plan.revision + 1, updatedAt: new Date().toISOString() });
+      await editPlans.save(recovered);
+      return preparePreview(recovered);
+    }
+    if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
+    return preparePreview(plan);
+  });
+  ipcMain.handle('composition:delete-project', async (_event, idValue: unknown) => {
+    const projectId = projectIdSchema.parse(idValue);
+    if (projectLocks.has(projectId) || compositionJobs.size || exportJobs.size) throw new Error('请等待当前任务完成后删除工程');
+    await editPlans.delete(projectId);
+    if (settings.get('lastProjectId') === projectId) settings.delete('lastProjectId');
+  });
+  ipcMain.handle('composition:new-project', () => {
+    settings.delete('lastProjectId');
+  });
+  ipcMain.handle('composition:update-scene', async (_event, projectIdValue: unknown, sceneIdValue: unknown, patchValue: unknown) => {
+    const projectId = projectIdSchema.parse(projectIdValue);
+    const sceneId = z.string().min(1).max(160).parse(sceneIdValue);
+    const patch = z.object({
+      motion: z.enum(['none', 'slow-zoom-in', 'slow-zoom-out', 'pan-left', 'pan-right']).optional(),
+      transition: z.enum(['cut', 'crossfade', 'dip-to-black']).optional()
+    }).strict().parse(patchValue);
+    if (projectLocks.has(projectId)) throw new Error('工程正在处理，请稍后再试');
+    projectLocks.add(projectId);
+    try {
+      const plan = await editPlans.read(projectId);
+      if (!['resolved', 'complete'].includes(plan.status)) throw new Error('请先生成预览');
+      if (!plan.scenes.some(scene => scene.id === sceneId)) throw new Error('分镜不存在');
+      const scenes = plan.scenes.map(scene => scene.id !== sceneId ? scene : {
+        ...scene,
+        ...(patch.transition ? { transition: patch.transition } : {}),
+        visual: {
+          ...scene.visual,
+          ...(patch.motion ? { motion: patch.motion } : {})
+        }
+      });
+      const updated = EditPlanSchema.parse({
+        ...plan,
+        status: 'resolved',
+        revision: plan.revision + 1,
+        updatedAt: new Date().toISOString(),
+        scenes,
+        output: { ...plan.output, outputPath: undefined }
+      });
+      const result = await preparePreview(updated);
+      await editPlans.save(updated);
+      return result;
+    } finally { projectLocks.delete(projectId); }
+  });
+  ipcMain.handle('storage:cache-info', async () => {
+    const cacheDir = path.join(app.getPath('userData'), 'cache');
+    const talkProjectsDir = path.join(app.getPath('userData'), 'talking-head-projects');
+    const [projects, projectsBytes, cacheBytes, talkProjectsBytes] = await Promise.all([
+      editPlans.list(),
+      directorySizeBytes(projectsRoot),
+      directorySizeBytes(cacheDir),
+      directorySizeBytes(talkProjectsDir)
+    ]);
+    return {
+      projectCount: projects.length,
+      projectsBytes,
+      cacheBytes,
+      talkProjectsBytes,
+      totalBytes: projectsBytes + cacheBytes + talkProjectsBytes
+    };
+  });
+  ipcMain.handle('storage:clear-cache', async (_event, scopeValue: unknown) => {
+    const scope = z.enum(['temp', 'history']).parse(scopeValue);
+    if (projectLocks.size || compositionJobs.size || exportJobs.size) {
+      throw new Error('请等待当前生成或导出任务完成后再清理缓存');
+    }
+    const cacheDir = path.join(app.getPath('userData'), 'cache');
+    if (scope === 'temp') {
+      const lastId = settings.get('lastProjectId');
+      let activeProject: { id: string; revision: number } | undefined;
+      if (lastId) {
+        try {
+          const current = await editPlans.read(lastId);
+          activeProject = { id: current.id, revision: current.revision };
+        } catch { /* No active project to keep. */ }
+      }
+      const previewRes = await editPlans.clearTempPreviews(activeProject);
+      const cacheBytes = await directorySizeBytes(cacheDir);
+      await rm(cacheDir, { recursive: true, force: true });
+      const freedBytes = previewRes.freedBytes + cacheBytes;
+      return {
+        scope,
+        freedBytes,
+        removedProjects: 0,
+        message: freedBytes > 0 ? '已清理临时预览与分析缓存（当前工程与素材库已保留）。' : '当前没有可清理的临时缓存。'
+      };
+    }
+    const [projectsRes, cacheBytes] = await Promise.all([
+      editPlans.clearAll(),
+      directorySizeBytes(cacheDir)
+    ]);
+    await rm(cacheDir, { recursive: true, force: true });
+    settings.delete('lastProjectId');
+    const freedBytes = projectsRes.freedBytes + cacheBytes;
+    return {
+      scope,
+      freedBytes,
+      removedProjects: projectsRes.removedProjects,
+      message: projectsRes.removedProjects > 0 || freedBytes > 0
+        ? `已清理 ${projectsRes.removedProjects} 个历史工程与缓存文件，下次启动将进入空白工作台。`
+        : '当前没有可清理的历史工程。'
+    };
   });
   ipcMain.handle('composition:scene-candidates', async (_event, projectIdValue: unknown, sceneIdValue: unknown, queryValue: unknown, throughSceneIdValue: unknown) => {
     const projectId = projectIdSchema.parse(projectIdValue);
@@ -1455,6 +1608,74 @@ if (cliMode) {
       await editPlans.save(updated);
       return result;
     } finally { projectLocks.delete(id); }
+  });
+  ipcMain.handle('composition:template', async (_event, idValue: unknown, value: unknown) => {
+    const id = projectIdSchema.parse(idValue);
+    if (projectLocks.has(id)) throw new Error('工程正在处理，请稍后再试');
+    projectLocks.add(id);
+    try {
+      const plan = await editPlans.read(id);
+      if (!['resolved', 'complete'].includes(plan.status)) throw new Error('请先生成预览');
+      const input = z.object({
+        templateId: PackagingTemplateIdSchema,
+        captionStyle: CaptionStyleSchema.optional(),
+        captionPosition: CaptionPositionSchema.optional(),
+        captionSize: CaptionSizeSchema.optional()
+      }).strict().parse(value);
+      const target = resolvePackagingTemplate(input.templateId);
+      let candidate = EditPlanSchema.parse({
+        ...plan,
+        status: 'resolved',
+        revision: plan.revision + 1,
+        updatedAt: new Date().toISOString(),
+        template: {
+          ...plan.template,
+          id: target.id,
+          captionStyle: input.captionStyle ?? target.defaultCaptionStyle,
+          ...(input.captionPosition ? { captionPosition: input.captionPosition } : {}),
+          ...(input.captionSize ? { captionSize: input.captionSize } : {})
+        },
+        output: { ...plan.output, outputPath: undefined }
+      });
+      if (target.prefersKnowledgeSlides && candidate.scenes.some(scene => !scene.visual.slide)) {
+        candidate = applyKnowledgeSlides(candidate);
+      }
+      const result = await preparePreview(candidate);
+      await editPlans.save(candidate);
+      return result;
+    } finally { projectLocks.delete(id); }
+  });
+  ipcMain.handle('presets:list', () => {
+    const raw = settings.get('creationPresets') ?? [];
+    const valid: CreationPreset[] = [];
+    for (const item of raw) {
+      const parsed = CreationPresetSchema.safeParse(item);
+      if (parsed.success) valid.push(parsed.data);
+    }
+    return valid.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  });
+  ipcMain.handle('presets:save', (_event, value: unknown) => {
+    const input = SaveCreationPresetInputSchema.parse(value);
+    const existing = (settings.get('creationPresets') ?? [])
+      .map(item => CreationPresetSchema.safeParse(item))
+      .filter(parsed => parsed.success)
+      .map(parsed => parsed.data);
+    const now = new Date().toISOString();
+    const match = input.id ? existing.find(item => item.id === input.id) : undefined;
+    const saved: CreationPreset = CreationPresetSchema.parse({
+      ...input,
+      id: match?.id ?? input.id ?? randomUUID(),
+      createdAt: match?.createdAt ?? now,
+      updatedAt: now
+    });
+    const next = [saved, ...existing.filter(item => item.id !== saved.id)].slice(0, 50);
+    settings.set('creationPresets', next);
+    return saved;
+  });
+  ipcMain.handle('presets:delete', (_event, value: unknown) => {
+    const id = z.string().min(1).max(80).parse(value);
+    const existing = settings.get('creationPresets') ?? [];
+    settings.set('creationPresets', existing.filter(item => item.id !== id));
   });
   ipcMain.handle('composition:audio', async (_event, idValue: unknown, value: unknown) => {
     const id = projectIdSchema.parse(idValue);

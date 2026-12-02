@@ -45,6 +45,7 @@ export function TalkingHead({ active, assets, dialogOpen, openLibrary }: {
   const [overlayAsset, setOverlayAsset] = useState('');
   const [overlayLayout, setOverlayLayout] = useState<TalkOverlay['layout']>('pip');
   const [overlayPosition, setOverlayPosition] = useState<TalkOverlay['position']>('top-right');
+  const [overlayScale, setOverlayScale] = useState(40);
   const [cueQuery, setCueQuery] = useState('');
   const playerRef = useRef<HyperframesPlayer>(null), sourceRef = useRef<HTMLVideoElement>(null);
   const jobRef = useRef<string | undefined>(undefined), exportRef = useRef<string | undefined>(undefined);
@@ -182,7 +183,7 @@ export function TalkingHead({ active, assets, dialogOpen, openLibrary }: {
     const existing = project.overlays.find(overlay => overlay.cueId === selectedCue);
     const overlay: TalkOverlay = { id: existing?.id ?? crypto.randomUUID(), cueId: selectedCue,
       type: overlayType, text: overlayText, assetId: ['image', 'video'].includes(overlayType) ? overlayAsset || undefined : undefined,
-      layout: overlayLayout, position: overlayPosition, sourceInMs: 0, enabled: true };
+      layout: overlayLayout, position: overlayPosition, ...(overlayLayout === 'pip' ? { scale: overlayScale } : {}), sourceInMs: 0, enabled: true };
     await update({ overlays: [...project.overlays.filter(overlay => overlay.cueId !== selectedCue), overlay] });
   }
   function chooseCue(id: string) {
@@ -191,6 +192,7 @@ export function TalkingHead({ active, assets, dialogOpen, openLibrary }: {
     const cue = project?.cues.find(cue => cue.id === id);
     setOverlayType(overlay?.type ?? 'callout'); setOverlayText(overlay?.text ?? cue?.text.replace(/\|/gu, '') ?? '');
     setOverlayAsset(overlay?.assetId ?? ''); setOverlayLayout(overlay?.layout ?? 'pip'); setOverlayPosition(overlay?.position ?? 'top-right');
+    setOverlayScale(overlay?.scale ?? 40);
   }
   const dirty = Object.keys(drafts).length > 0;
   const removed = project ? project.source.durationMs - talkDuration(project) : 0;
@@ -231,6 +233,8 @@ export function TalkingHead({ active, assets, dialogOpen, openLibrary }: {
           </select></label>
           <label className="talk-field">字幕位置<select disabled={pending} value={project.captions.position}
             onChange={event => void update({ captions: { ...project.captions, position: event.target.value as 'top' | 'bottom' } })}><option value="bottom">下方</option><option value="top">上方</option></select></label>
+          <label className="talk-field">字幕字号<select aria-label="口播字幕字号" disabled={pending} value={project.captions.size ?? 'standard'}
+            onChange={event => void update({ captions: { ...project.captions, size: event.target.value as TalkCaptionSettings['size'] } })}><option value="compact">紧凑（小）</option><option value="standard">标准</option><option value="large">醒目（大）</option></select></label>
           <label className="talk-check"><input type="checkbox" checked={project.captions.enabled} disabled={pending} onChange={event => void update({ captions: { ...project.captions, enabled: event.target.checked } })}/> 显示视频字幕</label>
           <details className="talk-audio"><summary>原声与配乐</summary>
             <TalkVoiceEnhancement key={project.id} project={project} disabled={pending} playerRef={playerRef}
@@ -326,7 +330,14 @@ export function TalkingHead({ active, assets, dialogOpen, openLibrary }: {
             {['callout', 'whiteboard'].includes(overlayType) ? <label className="talk-field">图解文字<textarea aria-label="图解文字" maxLength={300} value={overlayText} disabled={pending} onChange={event => setOverlayText(event.target.value)} placeholder="输入需要强调的要点，可换行…"/></label>
               : <label className="talk-field">素材<select aria-label="口播增强素材" disabled={pending} value={overlayAsset} onChange={event => setOverlayAsset(event.target.value)}><option value="">选择素材</option>{assets.filter(asset => asset.type === overlayType).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select><button className="talk-text-button" disabled={pending} onClick={openLibrary}>打开素材库导入 / 搜索素材</button></label>}
             <label className="talk-field">显示方式<select value={overlayLayout} disabled={pending} onChange={event => setOverlayLayout(event.target.value as typeof overlayLayout)}><option value="pip">画中画</option><option value="cover">全屏覆盖</option></select></label>
-            {overlayLayout === 'pip' && <label className="talk-field">位置<select value={overlayPosition} disabled={pending} onChange={event => setOverlayPosition(event.target.value as typeof overlayPosition)}><option value="top-right">右上方</option><option value="top-left">左上方</option></select><small>请在预览中检查是否遮挡脸部或手势，可切换位置。</small></label>}
+            {overlayLayout === 'pip' && <>
+              <label className="talk-field">停靠位置<select value={overlayPosition} disabled={pending} onChange={event => setOverlayPosition(event.target.value as typeof overlayPosition)}>
+                <option value="top-right">右上角</option><option value="top-left">左上角</option>
+                <option value="bottom-right">右下角</option><option value="bottom-left">左下角</option>
+              </select></label>
+              <label className="talk-field">卡片大小 {overlayScale}%<input aria-label="画中画卡片大小" type="range" min="22" max="58" value={overlayScale} disabled={pending}
+                onChange={event => setOverlayScale(Number(event.target.value))}/></label>
+            </>}
             <button className="talk-primary" disabled={pending || !selectedCue || (['callout', 'whiteboard'].includes(overlayType) ? !overlayText.trim() : !overlayAsset)} onClick={() => void addOverlay()}><Plus size={15}/> 应用到这句话</button>
             {project.overlays.map(overlay => <article className="talk-cut" key={overlay.id}><div><b>{overlay.type === 'whiteboard' ? '手绘图解' : overlay.type === 'callout' ? '重点卡片' : overlay.type === 'image' ? '图片贴图' : 'B-roll 视频'}</b><span>{overlay.enabled ? '启用' : '关闭'}</span></div><p>{overlay.text || assets.find(asset => asset.id === overlay.assetId)?.name}</p>
               <div className="talk-actions"><button disabled={pending} onClick={() => chooseCue(overlay.cueId)}>编辑</button><button disabled={pending} onClick={() => void update({ overlays: project.overlays.map(item => item.id === overlay.id ? { ...item, enabled: !item.enabled } : item) })}>{overlay.enabled ? '关闭' : '启用'}</button><button disabled={pending} onClick={() => void update({ overlays: project.overlays.filter(item => item.id !== overlay.id) })}>移除</button></div></article>)}

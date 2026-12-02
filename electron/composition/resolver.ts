@@ -1,5 +1,6 @@
 import type { EditPlan, Scene } from '../../shared/edit-plan.js';
 import { EditPlanSchema } from '../../shared/edit-plan.js';
+import { resolvePackagingTemplate } from '../../shared/templates.js';
 import type { MediaMetadata } from '../media/probe.js';
 import type { NarrationArtifact } from './narration.js';
 import { estimateCaptionCues } from './captions.js';
@@ -36,11 +37,13 @@ function resolvedScenes(plan: EditPlan, narration: NarrationArtifact, sourceMeta
     boundaries.push(segment.endMs);
     return ids.map((id, cursor) => ({ id, startMs: boundaries[cursor], endMs: boundaries[cursor + 1] }));
   });
+  const keepWholeSlides = resolvePackagingTemplate(plan.template.id, plan.template.captionStyle).prefersKnowledgeSlides
+    && !plan.input.sourceVideoPath && !plan.input.assetGroupId;
   for (const segment of sceneSegments) {
     const draft = byId.get(segment.id)!;
     if (!draft) throw new Error(`旁白引用不存在的分镜 ${segment.id}`);
     const duration = segment.endMs - segment.startMs;
-    const count = Math.ceil(duration / 5000);
+    const count = keepWholeSlides ? 1 : Math.ceil(duration / 5000);
     for (let index = 0; index < count; index++) {
       const startMs = segment.startMs + Math.round(duration * index / count);
       const endMs = segment.startMs + Math.round(duration * (index + 1) / count);

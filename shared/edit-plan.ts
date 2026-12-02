@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { estimateDuration } from './markup.js';
 import { planSpeech } from './prosody.js';
 import { AssetGroupModeSchema, MediaSourcePolicySchema } from './library.js';
+import { CaptionPositionSchema, CaptionSizeSchema, KnowledgeSlideSchema, resolvePackagingTemplate } from './templates.js';
 
 export const EDIT_PLAN_SCHEMA_VERSION = 1 as const;
 
@@ -102,6 +103,7 @@ export const VisualSelectionSchema = z.object({
   }).strict().optional(),
   fit: z.enum(['cover', 'contain']).default('cover'),
   motion: z.enum(['none', 'slow-zoom-in', 'slow-zoom-out', 'pan-left', 'pan-right']).default('none'),
+  slide: KnowledgeSlideSchema.optional(),
   intent: VisualIntentSchema
 }).strict().superRefine((visual, context) => {
   if (visual.sourceInMs !== undefined && visual.sourceOutMs !== undefined && visual.sourceOutMs <= visual.sourceInMs) {
@@ -167,7 +169,9 @@ export const EditPlanSchema = z.object({
     id: z.string().min(1),
     version: z.number().int().positive(),
     captionStyle: z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']),
-    captionHighlight: CaptionHighlightSchema.optional()
+    captionHighlight: CaptionHighlightSchema.optional(),
+    captionPosition: CaptionPositionSchema.optional(),
+    captionSize: CaptionSizeSchema.optional()
   }).strict(),
   narration: z.object({
     state: z.enum(['pending', 'ready']),
@@ -267,7 +271,9 @@ export const DraftPlanRequestSchema = z.object({
   aspectRatio: z.enum(['9:16', '16:9', '1:1']).optional(),
   templateId: z.string().min(1).optional(),
   captionStyle: z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']).optional(),
-  captionHighlight: CaptionHighlightSchema.optional()
+  captionHighlight: CaptionHighlightSchema.optional(),
+  captionPosition: CaptionPositionSchema.optional(),
+  captionSize: CaptionSizeSchema.optional()
 }).strict();
 
 export type DraftPlanRequest = z.infer<typeof DraftPlanRequestSchema>;
@@ -302,6 +308,10 @@ export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
     + speech.reduce((sum, chunk) => sum + chunk.pauseBeforeMs + chunk.pauseAfterMs, 0));
   const weights = chunks.map(chunk => Math.max(1, Array.from(chunk).length));
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  const resolvedTemplate = resolvePackagingTemplate(input.templateId, input.captionStyle ?? 'commerce-bold');
+  const templateId = input.templateId ?? resolvedTemplate.id;
+  const captionStyle = input.captionStyle ?? resolvedTemplate.defaultCaptionStyle;
+  const prefersSlides = resolvedTemplate.prefersKnowledgeSlides && !input.sourceVideoPath && !input.assetGroupId;
   const sourceType = input.sourceVideoPath ? 'source' as const : 'kinetic-text' as const;
   let cursor = 0;
   const scenes: Scene[] = chunks.map((chunk, index) => {
@@ -324,7 +334,9 @@ export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
           mood: [],
           preferredTypes: input.sourceVideoPath
             ? ['source', 'video', 'image', 'kinetic-text']
-            : ['video', 'image', 'kinetic-text'],
+            : prefersSlides
+              ? ['kinetic-text', 'video', 'image']
+              : ['video', 'image', 'kinetic-text'],
           avoidAssetIds: [],
           minDurationMs: Math.max(1, endMs - cursor),
           orientation: orientationFor(aspectRatio)
@@ -357,10 +369,12 @@ export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
       assetGroupMode: input.assetGroupId ? (input.assetGroupMode ?? 'prefer') : undefined },
     canvas: { ...CANVASES[aspectRatio], fps: 30, background: '#0c0d10' },
     template: {
-      id: input.templateId ?? 'voxweave-auto-v1',
+      id: templateId,
       version: 1,
-      captionStyle: input.captionStyle ?? 'commerce-bold',
-      captionHighlight: input.captionHighlight
+      captionStyle,
+      captionHighlight: input.captionHighlight,
+      ...(input.captionPosition ? { captionPosition: input.captionPosition } : {}),
+      ...(input.captionSize ? { captionSize: input.captionSize } : {})
     },
     narration: {
       state: 'pending',

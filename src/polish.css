@@ -178,6 +178,7 @@
 }
 
 .creator-layout > .storyboard .scene-card {
+  flex: none;
   grid-template-columns: 22px 28px minmax(0, 1fr);
   gap: 8px;
   padding: 11px;
@@ -194,8 +195,52 @@
 }
 
 .creator-layout > .storyboard .scene-card small { font-size: 9px; }
-.creator-layout > .storyboard .scene-card button { grid-column: 3; justify-self: start; }
-.candidate-message { margin: 0 0 12px; color: #bfc7a6; font-size: 11px; line-height: 1.5; }
+.creator-layout > .storyboard .scene-card .scene-type.has-thumb {
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0d0e12;
+}
+.creator-layout > .storyboard .scene-card:has(.scene-type.has-thumb) {
+  grid-template-columns: 22px 44px minmax(0, 1fr);
+}
+.scene-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.creator-layout > .storyboard .scene-card-actions {
+  grid-column: 3;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.creator-layout > .storyboard .scene-card-actions button {
+  padding: 0 10px;
+}
+.scene-motion-select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #30333a;
+  border-radius: 7px;
+  background: #17181d;
+  color: #bfc4ce;
+  font-size: 10px;
+  outline: 0;
+  cursor: pointer;
+}
+.scene-motion-select:focus {
+  border-color: rgba(217, 255, 105, 0.55);
+}
+.candidate-message { margin: 8px 0 0; color: #bfc7a6; font-size: 11px; line-height: 1.5; }
+.candidate-message p { margin: 0; }
+.candidate-message p + p { margin-top: 4px; }
 
 /* Creation Settings Modal — spacious studio layout */
 .modal.creation-settings {
@@ -744,6 +789,355 @@
   cursor: not-allowed;
 }
 .external-voice-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 37px; padding: 0 10px; border: 1px solid #2b2d34; border-radius: 8px; background: #17181d; font-size: 10px; color: #c7d49c; }
+
+/* M3-A: Packaging template picker, 1s preview switcher & creation presets */
+.template-picker-card,
+.preset-bar-card {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(16, 18, 24, 0.85);
+}
+
+.template-picker-head,
+.preset-bar-head,
+.preview-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.template-picker-head b,
+.preset-bar-head b {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #eef1ea;
+}
+
+.template-picker-head span {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #848b99;
+}
+
+.template-picker-summary {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #9ba2b0;
+}
+
+.template-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.template-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+  color: #c2c7d1;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.template-pill:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.075);
+  color: #f4f6f0;
+}
+
+.template-pill.is-active {
+  border-color: rgba(217, 255, 105, 0.56);
+  background: rgba(217, 255, 105, 0.12);
+  color: #ebffad;
+}
+
+.template-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.template-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.preset-bar-row,
+.preset-save-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.preset-bar-row select,
+.preset-save-row input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #14161d;
+  color: #f2f4ee;
+  font-size: 12px;
+  outline: 0;
+}
+
+.preset-bar-row select:focus,
+.preset-save-row input:focus {
+  border-color: rgba(217, 255, 105, 0.52);
+  box-shadow: 0 0 0 2px rgba(217, 255, 105, 0.1);
+}
+
+.preset-delete-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a6adb9;
+  cursor: pointer;
+}
+
+.preset-delete-btn:hover:not(:disabled) {
+  border-color: rgba(255, 114, 114, 0.45);
+  background: rgba(255, 114, 114, 0.12);
+  color: #ff9c9c;
+}
+
+.preset-save-btn {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(217, 255, 105, 0.45);
+  background: rgba(217, 255, 105, 0.16);
+  color: #e9ff9f;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preset-save-btn:disabled,
+.preset-delete-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.preview-template-bar {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(18, 20, 26, 0.78);
+}
+
+.preview-template-head span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ecefe8;
+}
+
+.preview-template-head small {
+  font-size: 11px;
+  color: #8f97a6;
+}
+
+.media-pool-grid.is-single {
+  grid-template-columns: 1fr;
+}
+
+/* M3-B: History projects drawer & cache cleanup */
+.projects-drawer {
+  display: grid;
+  gap: 12px;
+}
+
+.projects-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.projects-toolbar .modal-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.projects-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 114, 114, 0.32);
+  background: rgba(255, 107, 107, 0.08);
+  font-size: 12px;
+  color: #ffd4d1;
+}
+
+.projects-confirm > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-delete-btn.is-text {
+  width: auto;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-color: rgba(255, 114, 114, 0.42);
+  background: rgba(255, 107, 107, 0.14);
+  color: #ffc5c1;
+}
+
+.projects-list {
+  display: grid;
+  gap: 8px;
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(18, 20, 26, 0.85);
+}
+
+.project-row.is-current {
+  border-color: rgba(217, 255, 105, 0.42);
+  background: rgba(217, 255, 105, 0.06);
+}
+
+.project-row-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.project-row-main b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #f3f5ef;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row-main b em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(217, 255, 105, 0.18);
+  color: #e4ff93;
+}
+
+.project-row-main small {
+  font-size: 11px;
+  color: #9097a5;
+}
+
+.project-row-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.projects-empty {
+  margin: 12px 0;
+  font-size: 12.5px;
+  color: #8f96a4;
+  text-align: center;
+}
+
+/* Unified studio-grade custom select dropdowns across the entire workspace */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+  padding-right: 30px !important;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 9px;
+  background-color: #151820;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239aa1b0' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  color: #eef1ea;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+select:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.24);
+  background-color: #191d27;
+}
+
+select:focus {
+  border-color: rgba(217, 255, 105, 0.56);
+  background-color: #191d27;
+  box-shadow: 0 0 0 3px rgba(217, 255, 105, 0.11);
+  outline: none;
+}
+
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+select option,
+select optgroup {
+  background-color: #14171f;
+  color: #eef1ea;
+}
+
+.scene-motion-select {
+  padding-left: 10px;
+  padding-right: 26px !important;
+  background-position: right 7px center;
+  background-size: 12px 12px;
+}
 
 @media (max-width: 1100px) and (min-width: 761px) {
   .creator-layout.has-storyboard { grid-template-columns: minmax(230px, 32%) minmax(220px, 1fr) minmax(260px, 34%); }

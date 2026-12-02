@@ -2,15 +2,29 @@ import path from 'node:path';
 import { expandKeywords } from '../../shared/keywords.js';
 import { isOnlineSource, onlineSources, type MediaAsset } from '../../shared/library.js';
 
-const genericPathParts = new Set(['downloads', 'download', 'media', 'library', '素材', ...onlineSources, 'openverse', 'video', 'image', 'audio']);
+const genericPathParts = new Set([
+  'downloads', 'download', 'media', 'library', '素材', ...onlineSources, 'openverse', 'video', 'image', 'audio',
+  'desktop', 'documents', 'pictures', 'videos', 'music', 'temp', 'tmp', 'dcim', 'camera', 'output', 'export', 'exports',
+  'img', 'vid', 'mov', 'dsc', 'pxl', 'mvi', 'clip', 'clips', 'shot', 'rec', 'cap', 'wx', 'mmexport', 'file', 'copy',
+  '桌面', '下载', '文档', '图片库', '视频库', '新建文件夹', '未命名', '默认', '临时', '测试'
+]);
 const fromOnline = (source?: string) => source !== undefined && (source === 'openverse' || isOnlineSource(source));
+
+/** Filter out meaningless serial/camera/SKU codes (e.g. kf2537, IMG0042, VID_2026, mmexport171...) */
+function isNoiseCode(tag: string): boolean {
+  const lower = tag.toLowerCase();
+  if (/^\d+$/u.test(lower)) return true;
+  if (/^(?=[a-f0-9]*\d)[a-f0-9]{4,}$/iu.test(lower)) return true;
+  if (/^[a-z]{1,4}\d{2,}$/iu.test(lower)) return true;
+  if (/^(?:img|vid|mov|dsc|pxl|mvi|dcim|mmexport|wxid|clip|shot|screen|rec|cap|file|copy|new)[_-]?\d+$/iu.test(lower)) return true;
+  return false;
+}
 
 export function cleanAutomaticTags(tags: string[]): string[] {
   return [...new Set(tags.map(tag => tag.trim()).filter(tag =>
     tag.length > 1 && tag.length <= 60 &&
     !genericPathParts.has(tag.toLowerCase()) &&
-    !/^\d+$/u.test(tag) &&
-    !/^(?=[a-f0-9]*\d)[a-f0-9]{4,}$/iu.test(tag) &&
+    !isNoiseCode(tag) &&
     !/^[\p{P}\p{S}]+$/u.test(tag)
   ))];
 }

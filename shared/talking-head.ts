@@ -8,9 +8,22 @@ export const TalkRangeSchema = z.object({ startMs: ms, endMs: ms }).strict()
   .refine(range => range.endMs > range.startMs, '时间区间无效');
 export type TalkRange = z.infer<typeof TalkRangeSchema>;
 export const TalkStrengthSchema = z.enum(['light', 'natural', 'tight']);
+export const TalkPresenterCornerSchema = z.enum(['top-right', 'bottom-right', 'top-left', 'bottom-left']);
+export type TalkPresenterCorner = z.infer<typeof TalkPresenterCornerSchema>;
+export const TalkPresenterShapeSchema = z.enum(['rounded', 'circle']);
+export type TalkPresenterShape = z.infer<typeof TalkPresenterShapeSchema>;
+export const TalkPresenterSchema = z.object({
+  enabled: z.boolean().default(false),
+  corner: TalkPresenterCornerSchema.default('bottom-right'),
+  size: z.number().int().min(18).max(46).default(28),
+  shape: TalkPresenterShapeSchema.default('rounded')
+}).strict();
+export type TalkPresenter = z.infer<typeof TalkPresenterSchema>;
+export const defaultTalkPresenter: TalkPresenter = { enabled: false, corner: 'bottom-right', size: 28, shape: 'rounded' };
 export const TalkFramingSchema = z.object({
   aspect: z.enum(['source', '9:16', '16:9', '1:1']), layout: z.enum(['fit', 'crop']),
-  x: z.number().int().min(0).max(100), y: z.number().int().min(0).max(100)
+  x: z.number().int().min(0).max(100), y: z.number().int().min(0).max(100),
+  presenter: TalkPresenterSchema.optional()
 }).strict();
 export type TalkFraming = z.infer<typeof TalkFramingSchema>;
 export const defaultTalkFraming: TalkFraming = { aspect: 'source', layout: 'fit', x: 50, y: 50 };
@@ -18,7 +31,8 @@ export const TalkCaptionSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   reveal: z.enum(['sentence', 'character', 'phrase']).default('phrase'),
   highlight: z.enum(['none', 'color', 'box', 'scale']).default('color'),
-  position: z.enum(['bottom', 'top']).default('bottom')
+  position: z.enum(['bottom', 'top']).default('bottom'),
+  size: z.enum(['compact', 'standard', 'large']).optional()
 }).strict();
 export const TalkTokenSchema = z.object({
   text: z.string().min(1).max(1000), startMs: ms, endMs: ms,
@@ -47,7 +61,8 @@ export const TalkOverlaySchema = z.object({
   text: z.string().trim().max(300).default(''),
   assetId: z.string().min(1).max(160).optional(),
   layout: z.enum(['cover', 'pip']).default('pip'),
-  position: z.enum(['top-left', 'top-right']).default('top-right'),
+  position: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']).default('top-right'),
+  scale: z.number().int().min(22).max(58).optional(),
   sourceInMs: ms.default(0), enabled: z.boolean().default(true)
 }).strict().refine(overlay => ['image', 'video'].includes(overlay.type) ? !!overlay.assetId : !!overlay.text,
   '请填写图解文字或选择素材');

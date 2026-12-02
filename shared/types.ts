@@ -156,7 +156,23 @@ export interface VoxWeaveApi {
   generateComposition(request: GenerateCompositionRequest): Promise<{ jobId: string; projectId: string }>;
   cancelComposition(jobId: string): Promise<void>;
   updateCaptions(projectId: string, settings: { mode: import('./edit-plan.js').CaptionHighlight; edits?: Array<{ cueId: string; text: string }> }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
+  updateTemplate(projectId: string, settings: {
+    templateId: import('./templates.js').PackagingTemplateId;
+    captionStyle?: import('./templates.js').CaptionStyle;
+    captionPosition?: import('./templates.js').CaptionPosition;
+    captionSize?: import('./templates.js').CaptionSize;
+  }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
+  listCreationPresets(): Promise<import('./templates.js').CreationPreset[]>;
+  saveCreationPreset(input: import('./templates.js').SaveCreationPresetInput): Promise<import('./templates.js').CreationPreset>;
+  deleteCreationPreset(id: string): Promise<void>;
   resumeLastProject(): Promise<{ plan: EditPlan; preview?: CompositionProgressEvent['preview'] } | null>;
+  listProjects(): Promise<ProjectSummary[]>;
+  openProject(projectId: string): Promise<{ plan: EditPlan; preview?: CompositionProgressEvent['preview'] }>;
+  deleteProject(projectId: string): Promise<void>;
+  newProject(): Promise<void>;
+  updateScene(projectId: string, sceneId: string, patch: { motion?: import('./edit-plan.js').Scene['visual']['motion']; transition?: import('./edit-plan.js').Scene['transition'] }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
+  workspaceCacheInfo(): Promise<WorkspaceCacheInfo>;
+  clearWorkspaceCache(scope: 'temp' | 'history'): Promise<ClearCacheResult>;
   listSceneCandidates(projectId: string, sceneId: string, query?: string, throughSceneId?: string): Promise<SceneCandidateResult>;
   replaceScene(projectId: string, sceneId: string, choice: SceneChoice): Promise<
     | { status: 'replaced'; plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }
@@ -210,4 +226,32 @@ import type { SceneCandidateResult, SceneChoice } from './scene-candidates.js';
 export interface ExportProgress {
   jobId: string; progress: number; phase: 'preparing' | 'capturing' | 'encoding' | 'complete' | 'error' | 'cancelled';
   message: string; outputPath?: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  script: string;
+  templateId: string;
+  aspectRatio: '9:16' | '16:9' | '1:1';
+  sceneCount: number;
+  status: EditPlan['status'];
+  revision: number;
+  updatedAt: string;
+  sizeBytes: number;
+}
+
+export interface WorkspaceCacheInfo {
+  projectCount: number;
+  projectsBytes: number;
+  cacheBytes: number;
+  talkProjectsBytes: number;
+  totalBytes: number;
+}
+
+export interface ClearCacheResult {
+  scope: 'temp' | 'history';
+  freedBytes: number;
+  removedProjects: number;
+  message: string;
 }

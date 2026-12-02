@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MediaAssetSchema } from '../../shared/library.js';
-import { refreshedAutomaticTags } from './tags.js';
+import { automaticTags, refreshedAutomaticTags } from './tags.js';
 
 describe('retagging downloaded media', () => {
   it.each(['pexels', 'openverse'])('preserves %s provider tags and omits generated filenames', source => {
@@ -13,5 +13,30 @@ describe('retagging downloaded media', () => {
     expect(tags).not.toContain(source);
     expect(tags).not.toContain('12345');
     expect(tags.join(' ')).not.toContain('0b2b8bcb');
+  });
+
+  it('filters meaningless camera/folder codes like kf2537 and IMG2026 while keeping semantic folder names', () => {
+    const noisy = automaticTags({
+      filePath: 'D:/素材/kf2537/IMG_20261202.mp4',
+      type: 'video',
+      width: 1080,
+      height: 1920,
+      durationMs: 4000,
+      transcript: ''
+    });
+    expect(noisy).not.toContain('kf2537');
+    expect(noisy).not.toContain('img');
+    expect(noisy).not.toContain('20261202');
+    expect(noisy).toEqual(expect.arrayContaining(['视频', '竖屏', '高清']));
+
+    const semantic = automaticTags({
+      filePath: 'D:/咖啡拉花/手冲特写.mp4',
+      type: 'video',
+      width: 1920,
+      height: 1080,
+      durationMs: 4000,
+      transcript: ''
+    });
+    expect(semantic).toEqual(expect.arrayContaining(['咖啡拉花', '手冲特写', '咖啡', 'coffee', '视频', '横屏', '高清']));
   });
 });

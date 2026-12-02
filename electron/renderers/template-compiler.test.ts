@@ -86,4 +86,103 @@ describe('fixed composition compiler', () => {
     expect(html).toContain('data-duration="4"');
     expect(html).toContain('data-composition-id="voxweave-captions"');
   });
+
+  it('compiles knowledge-slides with all 6 structured layouts and CPU-friendly CSS (no backdrop-filter)', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-knowledge-')); temporary.push(root);
+    const narrationPath = path.join(root, 'narration.wav'); await writeFile(narrationPath, wav());
+    const script = [
+      '今天讲本地知识科普视频。',
+      '效率提升 10 倍，省下大量剪辑时间。',
+      '三大优势：本地离线隐私安全；无独显流畅运行；词级字幕精准对齐。',
+      '问题不是没素材，而是缺少结构化排版。',
+      '先写好文案，再自动配音对齐，最后导出高清成片。',
+      '把复杂留给底层引擎，把丝滑留给创作者。'
+    ].join('');
+    const draft = createDraftEditPlan({
+      id: 'knowledge-deck',
+      script,
+      voiceId: 'vivian',
+      templateId: 'knowledge-slides',
+      aspectRatio: '16:9'
+    });
+    const resolved = resolveEditPlan(draft, {
+      narration: {
+        audioPath: narrationPath,
+        durationMs: 12000,
+        segments: draft.scenes.map((scene, index) => ({
+          id: scene.id,
+          text: scene.script,
+          startMs: index * 2000,
+          endMs: (index + 1) * 2000,
+          audioPath: narrationPath
+        }))
+      }
+    });
+    const prepared = await compileFixedTemplate(resolved, path.join(root, 'preview'));
+    const html = await readFile(prepared.entryUrl, 'utf8');
+    expect(html).toContain('data-template="knowledge-slides"');
+    expect(html).toContain('data-slide-layout="title-card"');
+    expect(html).toContain('data-slide-layout="big-stat"');
+    expect(html).toContain('data-slide-layout="bullet-list"');
+    expect(html).toContain('data-slide-layout="comparison"');
+    expect(html).toContain('data-slide-layout="process-steps"');
+    expect(html).toContain('data-slide-layout="quote-callout"');
+    expect(html).toContain('class="slide-draw" pathLength="1"');
+    expect(html).toContain('data-step-reveal=');
+    expect(html).not.toContain('backdrop-filter');
+  });
+
+  it('compiles commerce-hook and cinema-minimal with distinct packaging chrome', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-packaging-')); temporary.push(root);
+    const narrationPath = path.join(root, 'narration.wav'); await writeFile(narrationPath, wav());
+    const draft = createDraftEditPlan({
+      id: 'packaging',
+      script: '三秒看懂核心卖点，今天直接安排。',
+      voiceId: 'vivian',
+      templateId: 'commerce-hook',
+      storyKeywords: ['核心卖点']
+    });
+    const resolved = resolveEditPlan(draft, {
+      narration: {
+        audioPath: narrationPath,
+        durationMs: 3000,
+        segments: [{ id: draft.scenes[0].id, text: draft.scenes[0].script, startMs: 0, endMs: 3000, audioPath: narrationPath }]
+      }
+    });
+    const commerce = await compileFixedTemplate(resolved, path.join(root, 'commerce'));
+    const commerceHtml = await readFile(commerce.entryUrl, 'utf8');
+    expect(commerceHtml).toContain('data-template="commerce-hook"');
+    expect(commerceHtml).toContain('chrome-hook');
+    expect(commerceHtml).toContain('chrome-badge');
+    expect(commerceHtml).toContain('data-progress-bar="1"');
+    expect(commerceHtml).toContain('window.__timelines["voxweave-chrome"]');
+
+    const cinema = await compileFixedTemplate(
+      { ...resolved, template: { ...resolved.template, id: 'cinema-minimal', captionStyle: 'brand-minimal' } },
+      path.join(root, 'cinema')
+    );
+    const cinemaHtml = await readFile(cinema.entryUrl, 'utf8');
+    expect(cinemaHtml).toContain('data-template="cinema-minimal"');
+    expect(cinemaHtml).not.toContain('class="chrome-hook');
+    expect(cinemaHtml).not.toContain('data-progress-bar="1"');
+
+    const whiteboard = await compileFixedTemplate(
+      {
+        ...resolved,
+        template: {
+          ...resolved.template,
+          id: 'paper-whiteboard',
+          captionStyle: 'opinion-clean',
+          captionPosition: 'top',
+          captionSize: 'large'
+        }
+      },
+      path.join(root, 'whiteboard')
+    );
+    const wbHtml = await readFile(whiteboard.entryUrl, 'utf8');
+    expect(wbHtml).toContain('data-template="paper-whiteboard"');
+    expect(wbHtml).toContain('wb-sketch');
+    expect(wbHtml).toContain('class="slide-draw"');
+    expect(wbHtml).toContain('pos-top size-large');
+  });
 });

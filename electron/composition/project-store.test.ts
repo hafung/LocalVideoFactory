@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,5 +30,38 @@ describe('EditPlanStore', () => {
     const store = new EditPlanStore(root);
     const plan = createDraftEditPlan({ id: '../escape', script: '不能逃出项目目录。', voiceId: 'vivian' });
     await expect(store.save(plan)).rejects.toThrow(/工程 ID/);
+  });
+
+  it('lists, deletes, and cleans temporary previews while preserving the active preview', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-plan-history-'));
+    temporaryDirectories.push(root);
+    const store = new EditPlanStore(root);
+    const older = createDraftEditPlan({ id: 'proj-old', script: '旧工程内容。', voiceId: 'vivian', now: new Date('2026-12-01T10:00:00.000Z') });
+    const newer = createDraftEditPlan({ id: 'proj-new', script: '新工程标题。补充说明。', voiceId: 'vivian', templateId: 'knowledge-slides', now: new Date('2026-12-02T10:00:00.000Z') });
+    await store.save(older);
+    await store.save(newer);
+
+    await mkdir(path.join(root, 'proj-new', 'preview', 'r1'), { recursive: true });
+    await mkdir(path.join(root, 'proj-new', 'preview', 'r0'), { recursive: true });
+    await mkdir(path.join(root, 'proj-new', 'exports', 'job-1'), { recursive: true });
+    await writeFile(path.join(root, 'proj-new', 'preview', 'r1', 'index.html'), 'keep');
+    await writeFile(path.join(root, 'proj-new', 'preview', 'r0', 'index.html'), 'stale preview data');
+    await writeFile(path.join(root, 'proj-new', 'exports', 'job-1', 'temp.mp4'), 'stale export');
+
+    const listed = await store.list();
+    expect(listed.map(item => item.id)).toEqual(['proj-new', 'proj-old']);
+    expect(listed[0].title).toBe('新工程标题');
+    expect(listed[0].templateId).toBe('knowledge-slides');
+
+    const cleaned = await store.clearTempPreviews({ id: 'proj-new', revision: 1 });
+    expect(cleaned.freedBytes).toBeGreaterThan(0);
+    expect(await readFile(path.join(root, 'proj-new', 'preview', 'r1', 'index.html'), 'utf8')).toBe('keep');
+
+    await store.delete('proj-old');
+    expect((await store.list()).map(item => item.id)).toEqual(['proj-new']);
+
+    const cleared = await store.clearAll();
+    expect(cleared.removedProjects).toBe(1);
+    expect(await store.list()).toEqual([]);
   });
 });

@@ -427,13 +427,45 @@
 }
 
 .library-selection-actions {
-  padding: 14px 16px;
-  border: 1px solid rgba(217, 255, 105, 0.2);
-  border-radius: 13px;
-  background: linear-gradient(180deg, rgba(217, 255, 105, 0.05) 0%, rgba(255, 255, 255, 0.02) 100%);
-  margin-bottom: 16px;
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 1px solid rgba(217, 255, 105, 0.28);
+  border-radius: 14px;
+  background: #141720;
+  box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.62);
   display: grid;
-  gap: 12px;
+  gap: 10px;
+}
+
+.library-dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 12.5px;
+  color: #cfd5e0;
+}
+
+.library-dock-head b {
+  color: var(--accent);
+}
+
+.library-dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-dock-forms {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .library-selection-actions .library-toolbar {
@@ -886,6 +918,14 @@
   color: #c2e3fb;
 }
 
+.asset-tags span.asset-tag-more {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.04);
+  color: #b7becb;
+  cursor: help;
+}
+
 /* Card footer actions — aligned neatly at bottom */
 .asset-card-footer {
   margin-top: auto;
@@ -1307,10 +1347,10 @@
 }
 
 .export-controls {
-  margin-top: 16px;
+  margin-top: 10px;
   font-size: 13px;
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 
 .bgm-controls {
@@ -1397,7 +1437,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 14px;
+  margin-top: 10px;
   font-size: 13px;
 }
 
@@ -1428,7 +1468,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 12px 0;
+  margin: 0;
   font-size: 11px;
 }
 

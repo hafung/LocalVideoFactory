@@ -33,3 +33,33 @@ it('compiles an independent layered composition with synchronized source cuts an
     expect(await readFile(path.join(directory, 'preview', 'assets', 'source.mp4'), 'utf8')).toBe('source');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+it('compiles knowledge presenter PiP layout with full-screen slides and corner talking-head window', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'voxweave-talk-presenter-'));
+  try {
+    await mkdir(path.join(directory, 'media'));
+    const source = path.join(directory, 'media', 'source.mp4'), audio = path.join(directory, 'voice.wav');
+    await Promise.all([writeFile(source, 'source'), writeFile(audio, 'voice')]);
+    const project = talkFixture({
+      framing: {
+        aspect: '16:9',
+        layout: 'crop',
+        x: 50,
+        y: 40,
+        presenter: { enabled: true, corner: 'top-right', size: 30, shape: 'circle' }
+      },
+      captions: { enabled: true, reveal: 'phrase', highlight: 'color', position: 'bottom', size: 'large' },
+      overlays: [{ id: 'card', cueId: 'first', type: 'callout', text: '重点提示', layout: 'pip', position: 'bottom-left', scale: 34, sourceInMs: 0, enabled: true }]
+    });
+    const prepared = await compileTalkTemplate(project, directory, path.join(directory, 'preview'), audio,
+      () => ({ filePath: source, type: 'video', durationMs: 6000 }));
+    const html = await readFile(prepared.entryUrl, 'utf8');
+    expect(html).toContain('presenter-mode presenter-top-right presenter-circle');
+    expect(html).toContain('class="clip base presenter-pip"');
+    expect(html).toContain('data-composition-id="talk-slides"');
+    expect(html).toContain('window.__timelines["talk-slides"]=slideTl');
+    expect(html).toContain('data-slide-layout=');
+    expect(html).toContain('callout pip bottom-left" style="width:34%"');
+    expect(html).not.toContain('backdrop-filter');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

@@ -317,4 +317,95 @@ describe('selectCompositionMedia (M1 asset groups & offline source policy)', () 
     expect(result.warnings?.some(warning => warning.includes('素材组已不存在'))).toBe(true);
     database.close();
   });
+
+  it('preserves structured kinetic slides for pure-script knowledge-slides template', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert(makeVideo('local-clip', '8', ['视频', '竖屏', '咖啡'], 5000));
+    const base = makePlan({
+      segments: [{ id: 'scene-001', text: '咖啡风味。', startMs: 0, endMs: 2500 }],
+      mediaSourcePolicy: 'prefer-local'
+    });
+    const knowledgePlan = {
+      ...base,
+      template: { ...base.template, id: 'knowledge-slides' }
+    };
+    const result = await selectCompositionMedia(knowledgePlan, { database });
+    expect(result.scenes[0].visual.type).toBe('kinetic-text');
+    expect(result.scenes[0].visual.assetId).toBeUndefined();
+    database.close();
+  });
+
+  it('does not falsely match 人工皮草 when LLM scene keywords contain 人工智能 or generic framing terms', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert({
+      ...makeVideo('fur-clip', '9', ['kf2537', '视频', '竖屏', '高清', '人工', '皮草', '制作', '成品'], 6000),
+      autoTags: ['kf2537', '视频', '竖屏', '高清'],
+      manualTags: ['人工', '皮草', '制作', '成品'],
+      visualDescription: '人物在室内展示白色人工皮草大衣特写镜头',
+      visualTags: ['室内', '人物', '特写', '展示', '人工皮草']
+    });
+    const draft = planDraft({
+      script: 'AI时代，最值得Vibe Coding的是什么你知道吗？语音输入法。',
+      voiceId: 'vivian',
+      mediaSourcePolicy: 'local-only'
+    });
+    const withLlmKeywords = {
+      ...draft,
+      scenes: draft.scenes.map(scene => ({
+        ...scene,
+        visual: {
+          ...scene.visual,
+          intent: {
+            ...scene.visual.intent,
+            planningSource: 'llm' as const,
+            keywords: ['人工智能', '人物特写', '室内办公', '语音输入法', '隐私保护'],
+            searchQuery: 'ai voice typing indoor closeup'
+          }
+        }
+      }))
+    };
+    const resolved = resolveEditPlan(withLlmKeywords, {
+      narration: {
+        audioPath: '/voice.wav',
+        durationMs: 9000,
+        segments: withLlmKeywords.scenes.map((scene, index) => ({
+          id: scene.id,
+          text: scene.script,
+          startMs: index * 4500,
+          endMs: (index + 1) * 4500
+        }))
+      }
+    });
+    // Even with a noisy semantic model returning ~0.55 cosine for unrelated Chinese pairs, do not match.
+    const noisySemantic = new SemanticReranker({
+      embed: vi.fn(async (texts: string[]) => texts.map((_, idx) => idx === 0 ? [1, 0] : [0.55, 0.835]))
+    });
+    const result = await selectCompositionMedia(resolved, { database, semantic: noisySemantic });
+    expect(result.scenes.every(scene => scene.visual.assetId !== 'fur-clip')).toBe(true);
+    expect(result.scenes.every(scene => scene.visual.type === 'kinetic-text')).toBe(true);
+    database.close();
+  });
+
+  it('merges adjacent unfilled kinetic-text shards from the same long sentence into one card', async () => {
+    const database = new LibraryDatabase(':memory:');
+    const draft = planDraft({
+      script: '我自己开发了一个Windows native语音输入法，资源占用极小，开源可直接下载，开箱即用！',
+      voiceId: 'vivian',
+      mediaSourcePolicy: 'local-only'
+    });
+    const resolved = resolveEditPlan(draft, {
+      narration: {
+        audioPath: '/voice.wav',
+        durationMs: 11000,
+        segments: [{ id: draft.scenes[0].id, text: draft.scenes[0].script, startMs: 0, endMs: 11000 }]
+      }
+    });
+    expect(resolved.scenes.length).toBeGreaterThan(1);
+    const result = await selectCompositionMedia(resolved, { database });
+    expect(result.scenes).toHaveLength(1);
+    expect(result.scenes[0].startMs).toBe(0);
+    expect(result.scenes[0].endMs).toBe(11000);
+    expect(result.scenes[0].visual.type).toBe('kinetic-text');
+    database.close();
+  });
 });

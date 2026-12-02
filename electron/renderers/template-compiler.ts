@@ -1,8 +1,16 @@
 import { createRequire } from 'node:module';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { EditPlan } from '../../shared/edit-plan.js';
+import type { EditPlan, Scene } from '../../shared/edit-plan.js';
 import { captionStates } from '../../shared/caption-highlights.js';
+import {
+  deriveCornerBadge,
+  deriveHookTitle,
+  deriveKnowledgeSlide,
+  resolvePackagingTemplate,
+  type KnowledgeSlide,
+  type PackagingTemplateDefinition
+} from '../../shared/templates.js';
 import { assertResolvedPlan, type PreparedComposition } from './renderer.js';
 
 const require = createRequire(import.meta.url);
@@ -35,6 +43,8 @@ function patchRuntimeDuration(runtime: string): string {
 
 function cueMarkup(plan: EditPlan): string {
   const rate = plan.output.playbackRate;
+  const pos = plan.template.captionPosition ?? 'bottom';
+  const size = plan.template.captionSize ?? 'standard';
   let captionIndex = 0;
   return plan.captions.flatMap(cue => {
     const chars = Array.from(cue.text);
@@ -51,29 +61,293 @@ function cueMarkup(plan: EditPlan): string {
         return `<span${selected ? ' class="active"' : ''}>${escapeHtml(chars.slice(start, end).join(''))}</span>`;
       }).join('');
       const id = `caption-${captionIndex++}`;
-      return `<div id="${id}" class="caption ${escapeHtml(plan.template.captionStyle)}" data-animate-start="${seconds(active.startMs / rate)}" data-animate-duration="${seconds((active.endMs - active.startMs) / rate)}" aria-label="${escapeHtml(cue.text)}">${words}</div>`;
+      return `<div id="${id}" class="caption ${escapeHtml(plan.template.captionStyle)} pos-${escapeHtml(pos)} size-${escapeHtml(size)}" data-animate-start="${seconds(active.startMs / rate)}" data-animate-duration="${seconds((active.endMs - active.startMs) / rate)}" aria-label="${escapeHtml(cue.text)}">${words}</div>`;
     });
   }).join('\n');
 }
 
-function kineticMarkup(script: string, startMs: number, durationMs: number, index: number): string {
-  return `<div id="kinetic-${index}" class="kinetic" data-animate-start="${seconds(startMs)}" data-animate-duration="${seconds(durationMs)}"><div class="kinetic-grid"></div><p>${escapeHtml(script)}</p></div>`;
+function highlightTitleMarkup(title: string, highlight?: string): string {
+  if (!highlight) return escapeHtml(title);
+  const index = title.indexOf(highlight);
+  if (index < 0) return escapeHtml(title);
+  return `${escapeHtml(title.slice(0, index))}<mark class="slide-mark">${escapeHtml(highlight)}</mark>${escapeHtml(title.slice(index + highlight.length))}`;
 }
 
-function compositionCss(plan: EditPlan): string {
+function knowledgeSlideMarkup(
+  slide: KnowledgeSlide,
+  startMs: number,
+  durationMs: number,
+  index: number,
+  totalScenes: number,
+  portrait: boolean
+): string {
+  const stepCode = `${String(index + 1).padStart(2, '0')} / ${String(Math.max(1, totalScenes)).padStart(2, '0')}`;
+  const kicker = slide.kicker ? `<div class="slide-kicker" data-reveal="0"><span class="kicker-dot"></span><span>${escapeHtml(slide.kicker)}</span></div>` : '';
+  const tags = slide.tags?.length
+    ? `<div class="slide-tags" data-reveal="3">${slide.tags.map(tag => `<span class="slide-tag"># ${escapeHtml(tag)}</span>`).join('')}</div>`
+    : '';
+  let body = '';
+
+  if (slide.layout === 'title-card') {
+    body = `
+      ${kicker}
+      <h2 class="slide-hero" data-reveal="1">${highlightTitleMarkup(slide.title, slide.highlight)}</h2>
+      <div class="slide-rule" data-grow-x="1"></div>
+      ${slide.subtitle ? `<p class="slide-sub" data-reveal="2">${escapeHtml(slide.subtitle)}</p>` : ''}
+      ${tags}
+    `;
+  } else if (slide.layout === 'big-stat') {
+    body = `
+      ${kicker}
+      <div class="stat-lockup" data-reveal="1">
+        <span class="stat-value">${escapeHtml(slide.stat ?? '')}</span>
+        ${slide.unit ? `<span class="stat-unit">${escapeHtml(slide.unit)}</span>` : ''}
+      </div>
+      <div class="slide-rule" data-grow-x="1"></div>
+      <h2 class="slide-heading" data-reveal="2">${escapeHtml(slide.title)}</h2>
+      ${slide.subtitle ? `<p class="slide-sub" data-reveal="3">${escapeHtml(slide.subtitle)}</p>` : ''}
+    `;
+  } else if (slide.layout === 'bullet-list' && slide.items?.length) {
+    const items = slide.items.map((item, idx) => `
+      <li class="bullet-card" data-step-reveal="${idx}">
+        <span class="bullet-index">${String(idx + 1).padStart(2, '0')}</span>
+        <span class="bullet-copy">${escapeHtml(item)}</span>
+      </li>`).join('');
+    body = `
+      ${kicker}
+      <h2 class="slide-heading" data-reveal="1">${escapeHtml(slide.title)}</h2>
+      <ol class="bullet-grid">${items}</ol>
+    `;
+  } else if (slide.layout === 'comparison' && slide.compare) {
+    body = `
+      ${kicker}
+      <h2 class="slide-heading" data-reveal="1">${escapeHtml(slide.title)}</h2>
+      <div class="compare-grid">
+        <div class="compare-card is-left" data-step-reveal="0">
+          <div class="compare-label"><span class="compare-badge">A</span>${escapeHtml(slide.compare.left.label)}</div>
+          <p class="compare-detail">${escapeHtml(slide.compare.left.detail)}</p>
+        </div>
+        <div class="compare-vs" data-reveal="2">VS</div>
+        <div class="compare-card is-right" data-step-reveal="1">
+          <div class="compare-label"><span class="compare-badge">B</span>${escapeHtml(slide.compare.right.label)}</div>
+          <p class="compare-detail">${escapeHtml(slide.compare.right.detail)}</p>
+        </div>
+      </div>
+    `;
+  } else if (slide.layout === 'process-steps' && slide.steps?.length) {
+    const count = slide.steps.length;
+    const connector = portrait
+      ? `<svg class="steps-rail is-vertical" viewBox="0 0 24 400" preserveAspectRatio="none" aria-hidden="true"><path class="slide-draw" pathLength="1" d="M12 18 L12 382"/></svg>`
+      : `<svg class="steps-rail is-horizontal" viewBox="0 0 800 24" preserveAspectRatio="none" aria-hidden="true"><path class="slide-draw" pathLength="1" d="M24 12 L776 12"/></svg>`;
+    const nodes = slide.steps.map((step, idx) => `
+      <div class="step-node" data-step-reveal="${idx}">
+        <span class="step-circle">${String(idx + 1).padStart(2, '0')}</span>
+        <div class="step-body">
+          <strong>${escapeHtml(step.label)}</strong>
+          ${step.detail ? `<p>${escapeHtml(step.detail)}</p>` : ''}
+        </div>
+      </div>`).join('');
+    body = `
+      ${kicker}
+      <h2 class="slide-heading" data-reveal="1">${escapeHtml(slide.title)}</h2>
+      <div class="steps-wrap count-${count}">${connector}<div class="steps-list">${nodes}</div></div>
+    `;
+  } else {
+    body = `
+      ${kicker}
+      <div class="quote-frame" data-reveal="1">
+        <span class="quote-bar" data-grow-y="1"></span>
+        <h2 class="quote-text">${highlightTitleMarkup(slide.title, slide.highlight)}</h2>
+      </div>
+      ${slide.subtitle ? `<p class="slide-sub" data-reveal="2">${escapeHtml(slide.subtitle)}</p>` : ''}
+      ${tags}
+    `;
+  }
+
+  return `<div id="kinetic-${index}" class="kinetic slide-deck layout-${escapeHtml(slide.layout)}" data-animate-start="${seconds(startMs)}" data-animate-duration="${seconds(durationMs)}" data-slide-layout="${escapeHtml(slide.layout)}"><div class="kinetic-grid"></div><div class="slide-orb"></div><div class="slide-surface"><div class="slide-meta"><span>KNOWLEDGE DECK</span><span>${stepCode}</span></div><div class="slide-inner">${body}</div></div></div>`;
+}
+
+function kineticMarkup(
+  scene: Scene,
+  startMs: number,
+  durationMs: number,
+  index: number,
+  totalScenes: number,
+  plan: EditPlan,
+  template: PackagingTemplateDefinition
+): string {
   const portrait = plan.canvas.height > plan.canvas.width;
+  if (template.id === 'knowledge-slides') {
+    const slide = scene.visual.slide ?? deriveKnowledgeSlide(scene.script, {
+      index,
+      totalScenes,
+      keywords: scene.visual.intent.keywords,
+      storyKeywords: plan.input.storyKeywords
+    });
+    return knowledgeSlideMarkup(slide, startMs, durationMs, index, totalScenes, portrait);
+  }
+  if (template.id === 'paper-whiteboard') {
+    const stepCode = `${String(index + 1).padStart(2, '0')} / ${String(Math.max(1, totalScenes)).padStart(2, '0')}`;
+    const kicker = scene.visual.intent.keywords[0] ?? plan.input.storyKeywords[0] ?? '手绘笔记';
+    return `<div id="kinetic-${index}" class="kinetic tpl-paper-whiteboard" data-animate-start="${seconds(startMs)}" data-animate-duration="${seconds(durationMs)}"><div class="kinetic-grid"></div><div class="wb-sheet"><svg class="wb-sketch" viewBox="0 0 800 520" preserveAspectRatio="none" aria-hidden="true"><path class="slide-draw" pathLength="1" d="M22 24 Q400 10 778 26 L772 496 Q390 508 24 492 Z"/><path class="slide-draw wb-underline" pathLength="1" d="M120 432 Q400 416 680 434"/></svg><div class="wb-head" data-reveal="0"><span class="wb-tag">${escapeHtml(kicker)}</span><span class="wb-step">${stepCode}</span></div><p class="wb-body" data-reveal="1">${escapeHtml(scene.script)}</p></div></div>`;
+  }
+  const kicker = scene.visual.intent.keywords[0] ?? plan.input.storyKeywords[0];
+  const kickerHtml = kicker && template.id !== 'cinema-minimal'
+    ? `<span class="kinetic-kicker" data-reveal="0">${escapeHtml(kicker)}</span>`
+    : '';
+  return `<div id="kinetic-${index}" class="kinetic tpl-${escapeHtml(template.id)}" data-animate-start="${seconds(startMs)}" data-animate-duration="${seconds(durationMs)}"><div class="kinetic-grid"></div><div class="kinetic-card">${kickerHtml}<p data-reveal="1">${escapeHtml(scene.script)}</p><span class="kinetic-accent" data-grow-x="1"></span></div></div>`;
+}
+
+function chromeMarkup(plan: EditPlan, template: PackagingTemplateDefinition, durationSeconds: string): string {
+  const rate = plan.output.playbackRate;
+  const totalSec = Number(durationSeconds);
+  const parts: string[] = [];
+  if (template.chrome.progressBar) {
+    parts.push(`<div class="chrome-progress pos-${template.chrome.progressPosition}"><span class="chrome-progress-fill" data-progress-bar="1"></span></div>`);
+  }
+  if (template.chrome.cornerBadge) {
+    const badge = deriveCornerBadge(plan.input.storyKeywords, template.name);
+    parts.push(`<div class="chrome-badge tpl-${escapeHtml(template.id)}" data-chrome-in="0.1"><span class="chrome-badge-dot"></span><span>${escapeHtml(badge)}</span></div>`);
+  }
+  if (template.chrome.hookBanner && plan.scenes.length > 0) {
+    const firstSceneSec = (plan.scenes[0].endMs - plan.scenes[0].startMs) / 1000 / rate;
+    const hookDuration = Math.max(0.6, Math.min(totalSec, Math.max(2.4, Math.min(3.8, firstSceneSec + 0.6))));
+    const hookTitle = deriveHookTitle(plan.input.script, plan.scenes[0].script);
+    parts.push(`<div class="chrome-hook tpl-${escapeHtml(template.id)}" data-hook-duration="${hookDuration.toFixed(3)}"><span class="hook-eyebrow">${escapeHtml(template.id === 'commerce-hook' ? '核心亮点' : '重点拆解')}</span><strong>${escapeHtml(hookTitle)}</strong></div>`);
+  }
+  return parts.join('\n');
+}
+
+function compositionCss(plan: EditPlan, template: PackagingTemplateDefinition): string {
+  const portrait = plan.canvas.height > plan.canvas.width;
+  const square = plan.canvas.height === plan.canvas.width;
+  const accent = template.accent;
+  const surface = template.surface;
+  const mediaInset = template.id === 'info-showcase'
+    ? (portrait ? '120px 44px 250px' : '74px 72px 136px')
+    : template.id === 'knowledge-slides' || template.id === 'paper-whiteboard'
+      ? (portrait ? '130px 48px 250px' : '80px 80px 140px')
+      : '0';
+  const mediaRadius = template.id === 'info-showcase' || template.id === 'knowledge-slides' || template.id === 'paper-whiteboard' ? '26px' : '0';
+  const captionScale = plan.template.captionSize === 'compact' ? 0.82 : plan.template.captionSize === 'large' ? 1.22 : 1;
+  const baseCaptionPx = Math.round((portrait ? 66 : 52) * captionScale);
+  const slideCaptionPx = Math.round((portrait ? 48 : 38) * captionScale);
   return `
     @font-face{font-family:VoxSans;src:local("Microsoft YaHei UI"),local("Noto Sans CJK SC");font-display:swap}
-    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:${escapeHtml(plan.canvas.background)}}
-    body{font-family:VoxSans,"Segoe UI",sans-serif;color:#fff}#stage{position:relative;width:${plan.canvas.width}px;height:${plan.canvas.height}px;overflow:hidden;background:${escapeHtml(plan.canvas.background)}}
-    #stage>.clip,#stage>[data-composition-id]{position:absolute;inset:0}.visual{width:100%;height:100%;object-fit:cover}.visual.contain{object-fit:contain}
-    .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,8,11,.04) 45%,rgba(5,8,11,.78) 100%);pointer-events:none}
-    .kinetic,.caption{position:absolute;inset:0;visibility:hidden;opacity:0}.kinetic{display:grid;place-items:center;padding:${portrait ? 110 : 76}px;background:radial-gradient(circle at 72% 25%,rgba(217,255,105,.18),transparent 27%),linear-gradient(145deg,#16191f,#08090c)}
-    .kinetic-grid{position:absolute;inset:0;opacity:.18;background-image:linear-gradient(rgba(255,255,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.08) 1px,transparent 1px);background-size:64px 64px}
-    .kinetic p{position:relative;width:min(82%,1200px);margin:0;text-align:center;font-size:${portrait ? 92 : 76}px;line-height:1.28;font-weight:850;letter-spacing:-.03em;text-wrap:balance;text-shadow:0 8px 36px rgba(0,0,0,.42)}
-    .caption{display:flex;align-items:flex-end;justify-content:center;gap:.12em;padding:0 ${portrait ? 72 : 110}px ${portrait ? 190 : 92}px;font-size:${portrait ? 66 : 52}px;line-height:1.35;font-weight:800;text-align:center;text-shadow:0 3px 5px #000,0 0 18px #000;white-space:pre-wrap}
-    .caption span{display:inline-block}.caption span.active{color:#d9ff69;transform:scale(1.09)}
-    .caption.brand-minimal{align-items:center;padding-bottom:0;font-weight:650}.caption.info-card{justify-content:flex-start;text-align:left}.caption.commerce-bold span.active{color:#ffe26d}
+    :root{--accent:${accent};--surface:${surface}}
+    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:${escapeHtml(surface)}}
+    body{font-family:VoxSans,"Segoe UI",sans-serif;color:${template.id === 'paper-whiteboard' ? '#1e2520' : '#fff'}}
+    #stage{position:relative;width:${plan.canvas.width}px;height:${plan.canvas.height}px;overflow:hidden;background:${escapeHtml(surface)}}
+    #stage>.clip,#stage>[data-composition-id]{position:absolute;inset:0}
+    .visual{width:100%;height:100%;object-fit:cover;transform-origin:center center}
+    .visual.contain{object-fit:contain}
+    #stage.tpl-info-showcase .visual,#stage.tpl-knowledge-slides .visual,#stage.tpl-paper-whiteboard .visual{inset:${mediaInset};width:calc(100% - ${mediaInset === '0' ? '0px' : portrait ? '88px' : '144px'});height:calc(100% - ${mediaInset === '0' ? '0px' : portrait ? '370px' : '210px'});border-radius:${mediaRadius};border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 70px rgba(0,0,0,.48)}
+    #stage.tpl-knowledge-slides .visual,#stage.tpl-paper-whiteboard .visual{width:calc(100% - ${portrait ? '96px' : '160px'});height:calc(100% - ${portrait ? '380px' : '220px'})}
+    #stage.tpl-paper-whiteboard .visual{border:3px solid #2a3a30;box-shadow:10px 12px 0 rgba(42,58,48,.16)}
+    .shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(5,8,11,.12) 0%,rgba(5,8,11,.02) 38%,rgba(5,8,11,.78) 100%);pointer-events:none;z-index:2}
+    #stage.tpl-cinema-minimal .shade{background:radial-gradient(circle at 50% 45%,transparent 48%,rgba(0,0,0,.58) 100%),linear-gradient(180deg,rgba(0,0,0,.28) 0%,transparent 24%,transparent 68%,rgba(0,0,0,.72) 100%)}
+    #stage.tpl-knowledge-slides .shade{background:linear-gradient(180deg,transparent 65%,rgba(6,10,16,.58) 100%)}
+    #stage.tpl-paper-whiteboard .shade{background:linear-gradient(180deg,transparent 72%,rgba(246,241,232,.78) 100%)}
+    .kinetic,.caption{position:absolute;inset:0;visibility:hidden;opacity:0}
+    #kinetic-layer{z-index:2}#chrome-layer{z-index:3;pointer-events:none}#caption-layer{z-index:4;pointer-events:none}
+    .kinetic{display:grid;place-items:center;padding:${portrait ? 96 : 68}px;background:radial-gradient(circle at 76% 22%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 34%),linear-gradient(150deg,#151923,${escapeHtml(surface)})}
+    .kinetic-grid{position:absolute;inset:0;opacity:.16;background-image:linear-gradient(rgba(255,255,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.08) 1px,transparent 1px);background-size:64px 64px}
+    .kinetic-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:${portrait ? 28 : 22}px;max-width:min(86%,1240px);text-align:center}
+    .kinetic-kicker{display:inline-flex;align-items:center;padding:10px 22px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);background:color-mix(in srgb,var(--accent) 12%,#0d1016);color:var(--accent);font-size:${portrait ? 28 : 22}px;font-weight:750;letter-spacing:.06em}
+    .kinetic p{position:relative;margin:0;text-align:center;font-size:${portrait ? 86 : 70}px;line-height:1.28;font-weight:850;letter-spacing:-.025em;text-wrap:balance;text-shadow:0 8px 32px rgba(0,0,0,.4)}
+    .kinetic-accent{display:block;width:${portrait ? 160 : 130}px;height:6px;border-radius:999px;background:var(--accent);transform-origin:left center}
+    .kinetic.tpl-commerce-hook{background:radial-gradient(circle at 80% 18%,rgba(255,209,92,.22),transparent 34%),linear-gradient(155deg,#21170c,#0e0b08)}
+    .kinetic.tpl-cinema-minimal{background:radial-gradient(circle at 50% 35%,rgba(240,226,200,.08),transparent 46%),#09090b}
+    .kinetic.tpl-cinema-minimal .kinetic-grid{opacity:.04}
+    .kinetic.tpl-cinema-minimal p{font-weight:650;letter-spacing:.02em;color:#f7f2e8}
+    .kinetic.tpl-cinema-minimal .kinetic-accent{height:2px;opacity:.65}
+
+    /* Paper Whiteboard template (warm paper + SVG hand-drawn strokes, pure CPU friendly) */
+    .kinetic.tpl-paper-whiteboard{display:flex;align-items:center;justify-content:center;padding:${portrait ? '138px 56px 260px' : '90px 104px 156px'};background:radial-gradient(circle at 80% 18%,rgba(47,122,87,.09),transparent 36%),#f6f1e4}
+    .kinetic.tpl-paper-whiteboard .kinetic-grid{opacity:.42;background-image:radial-gradient(rgba(42,58,48,.16) 1.5px,transparent 1.5px);background-size:36px 36px}
+    .wb-sheet{position:relative;width:100%;max-width:${portrait ? '940px' : '1480px'};min-height:${portrait ? '58%' : '68%'};padding:${portrait ? '68px 58px 86px' : '58px 72px 76px'};display:flex;flex-direction:column;justify-content:center;gap:28px;background:#fffdf7;border-radius:16px;box-shadow:12px 14px 0 rgba(42,58,48,.11)}
+    .wb-sketch{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:#2f7a57;stroke-width:4.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+    .wb-underline{stroke:#e06238;stroke-width:6}
+    .wb-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px}
+    .wb-tag{display:inline-flex;align-items:center;padding:8px 20px;border-radius:999px;background:rgba(47,122,87,.12);border:2px solid rgba(47,122,87,.45);color:#20573d;font-size:${portrait ? 26 : 21}px;font-weight:800}
+    .wb-step{font-size:${portrait ? 24 : 19}px;font-weight:750;letter-spacing:.1em;color:rgba(30,37,32,.48)}
+    .wb-body{position:relative;margin:0;text-align:left !important;color:#1d2621;font-size:${portrait ? 68 : 54}px !important;line-height:1.36 !important;font-weight:820 !important;text-shadow:none !important;text-wrap:balance}
+    #stage.tpl-paper-whiteboard .chrome-progress{background:rgba(30,37,32,.1)}
+    #stage.tpl-paper-whiteboard .chrome-badge{background:rgba(255,253,247,.94);border:2px solid rgba(47,122,87,.4);color:#1d2621}
+
+    /* Knowledge Slides (CPU-friendly pure vector / CSS / SVG motion graphics) */
+    .kinetic.slide-deck{display:flex;align-items:center;justify-content:center;padding:${portrait ? '138px 64px 270px' : square ? '100px 68px 180px' : '92px 116px 158px'};background:radial-gradient(circle at 82% 16%,rgba(108,229,255,.16),transparent 34%),radial-gradient(circle at 14% 84%,rgba(123,245,184,.12),transparent 36%),linear-gradient(155deg,#0f1724 0%,#080c13 100%)}
+    .kinetic.slide-deck .kinetic-grid{opacity:.22;background-image:radial-gradient(rgba(255,255,255,.16) 1.5px,transparent 1.5px);background-size:38px 38px}
+    .slide-orb{position:absolute;right:-120px;top:-120px;width:440px;height:440px;border-radius:50%;border:1px solid rgba(108,229,255,.12);pointer-events:none}
+    .slide-surface{position:relative;width:100%;max-width:${portrait ? '960px' : '1520px'};min-height:${portrait ? '64%' : '72%'};display:flex;flex-direction:column;justify-content:space-between;padding:${portrait ? '54px 50px' : '46px 56px'};border-radius:34px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(180deg,rgba(20,28,42,.92) 0%,rgba(12,17,27,.95) 100%);box-shadow:0 28px 80px rgba(0,0,0,.44)}
+    .slide-meta{display:flex;justify-content:space-between;align-items:center;font-size:${portrait ? 22 : 18}px;font-weight:700;letter-spacing:.14em;color:rgba(218,233,248,.52);padding-bottom:20px;border-bottom:1px solid rgba(255,255,255,.08)}
+    .slide-inner{flex:1;display:flex;flex-direction:column;justify-content:center;gap:${portrait ? 30 : 24}px;padding-top:26px}
+    .slide-kicker{display:inline-flex;align-items:center;gap:12px;align-self:flex-start;padding:10px 22px;border-radius:999px;background:rgba(108,229,255,.12);border:1px solid rgba(108,229,255,.32);color:#8eedff;font-size:${portrait ? 26 : 21}px;font-weight:750;letter-spacing:.04em}
+    .kicker-dot{width:10px;height:10px;border-radius:50%;background:#6ce5ff}
+    .slide-hero{margin:0;font-size:${portrait ? 82 : 68}px;line-height:1.2;font-weight:850;letter-spacing:-.025em;color:#f6fbff;text-wrap:balance}
+    .slide-heading{margin:0;font-size:${portrait ? 58 : 48}px;line-height:1.24;font-weight:800;letter-spacing:-.02em;color:#f4f9ff;text-wrap:balance}
+    .slide-sub{margin:0;font-size:${portrait ? 36 : 29}px;line-height:1.5;font-weight:500;color:rgba(222,235,248,.78);text-wrap:pretty}
+    .slide-mark{background:linear-gradient(180deg,transparent 56%,rgba(108,229,255,.28) 56%);color:#d9ff69;padding:0 6px;border-radius:6px}
+    .slide-rule{width:${portrait ? 220 : 190}px;height:6px;border-radius:999px;background:linear-gradient(90deg,#6ce5ff,#d9ff69);transform-origin:left center}
+    .slide-tags{display:flex;flex-wrap:wrap;gap:14px;margin-top:4px}
+    .slide-tag{padding:10px 20px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:rgba(232,244,255,.86);font-size:${portrait ? 25 : 20}px;font-weight:650}
+
+    .stat-lockup{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+    .stat-value{font-size:${portrait ? 156 : 136}px;line-height:1;font-weight:900;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:#d9ff69}
+    .stat-unit{font-size:${portrait ? 52 : 44}px;font-weight:800;color:#6ce5ff}
+
+    .bullet-grid{list-style:none;margin:0;padding:0;display:grid;gap:${portrait ? 20 : 16}px}
+    .bullet-card{display:flex;align-items:center;gap:22px;padding:${portrait ? '24px 28px' : '20px 26px'};border-radius:20px;background:rgba(255,255,255,.05);border:1px solid rgba(108,229,255,.18)}
+    .bullet-index{flex:none;display:grid;place-items:center;width:${portrait ? 56 : 48}px;height:${portrait ? 56 : 48}px;border-radius:14px;background:rgba(108,229,255,.16);color:#8eedff;font-size:${portrait ? 26 : 22}px;font-weight:850;font-variant-numeric:tabular-nums}
+    .bullet-copy{font-size:${portrait ? 36 : 30}px;line-height:1.38;font-weight:700;color:#f3f8ff}
+
+    .compare-grid{display:grid;grid-template-columns:${portrait ? '1fr' : '1fr auto 1fr'};align-items:center;gap:${portrait ? 20 : 26}px}
+    .compare-card{padding:${portrait ? '30px 30px' : '32px 32px'};border-radius:24px;display:flex;flex-direction:column;gap:16px}
+    .compare-card.is-left{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12)}
+    .compare-card.is-right{background:linear-gradient(160deg,rgba(108,229,255,.14),rgba(217,255,105,.1));border:1px solid rgba(217,255,105,.42)}
+    .compare-label{display:flex;align-items:center;gap:12px;font-size:${portrait ? 28 : 23}px;font-weight:800;color:rgba(224,236,248,.82)}
+    .compare-card.is-right .compare-label{color:#d9ff69}
+    .compare-badge{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.1);font-size:20px}
+    .compare-card.is-right .compare-badge{background:rgba(217,255,105,.22);color:#d9ff69}
+    .compare-detail{margin:0;font-size:${portrait ? 38 : 32}px;line-height:1.38;font-weight:750;color:#f7fbff;text-align:left;text-shadow:none}
+    .compare-vs{display:grid;place-items:center;justify-self:center;width:${portrait ? 68 : 62}px;height:${portrait ? 68 : 62}px;border-radius:50%;background:#131d2d;border:1px solid rgba(108,229,255,.36);color:#6ce5ff;font-size:24px;font-weight:900;letter-spacing:.05em}
+
+    .steps-wrap{position:relative;padding:${portrait ? '6px 0 6px 10px' : '24px 0 0'}}
+    .steps-rail{position:absolute;pointer-events:none;fill:none;stroke:#6ce5ff;stroke-width:4;stroke-linecap:round;opacity:.7}
+    .steps-rail.is-vertical{left:36px;top:24px;width:24px;height:calc(100% - 48px)}
+    .steps-rail.is-horizontal{left:48px;top:52px;width:calc(100% - 96px);height:24px}
+    .steps-list{position:relative;display:grid;gap:${portrait ? 24 : 22}px;grid-template-columns:${portrait ? '1fr' : 'repeat(auto-fit,minmax(0,1fr))'}}
+    .step-node{display:flex;flex-direction:${portrait ? 'row' : 'column'};align-items:${portrait ? 'center' : 'flex-start'};gap:${portrait ? 24 : 18}px;padding:${portrait ? '20px 24px' : '24px 22px'};border-radius:22px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1)}
+    .step-circle{flex:none;display:grid;place-items:center;width:${portrait ? 60 : 54}px;height:${portrait ? 60 : 54}px;border-radius:50%;background:#0f2433;border:2px solid #6ce5ff;color:#d9ff69;font-size:${portrait ? 26 : 22}px;font-weight:900;font-variant-numeric:tabular-nums}
+    .step-body{display:flex;flex-direction:column;gap:8px}
+    .step-body strong{font-size:${portrait ? 34 : 28}px;line-height:1.25;color:#fff}
+    .step-body p{margin:0;font-size:${portrait ? 28 : 22}px;line-height:1.4;font-weight:500;color:rgba(220,235,248,.76);text-align:left;text-shadow:none}
+
+    .quote-frame{display:flex;align-items:stretch;gap:28px;padding:12px 0}
+    .quote-bar{flex:none;width:10px;border-radius:999px;background:linear-gradient(180deg,#d9ff69,#6ce5ff);transform-origin:top center}
+    .quote-text{margin:0;font-size:${portrait ? 64 : 54}px;line-height:1.34;font-weight:820;color:#f6fbff;text-wrap:balance}
+
+    /* Packaging chrome (progress bar, corner badge, opening hook banner) */
+    .chrome-progress{position:absolute;left:0;right:0;height:${portrait ? 7 : 5}px;background:rgba(255,255,255,.12);overflow:hidden}
+    .chrome-progress.pos-top{top:0}.chrome-progress.pos-bottom{bottom:0}
+    .chrome-progress-fill{display:block;width:100%;height:100%;background:var(--accent);transform-origin:left center;transform:scaleX(0)}
+    .chrome-badge{position:absolute;top:${portrait ? 48 : 34}px;${template.id === 'commerce-hook' ? `right:${portrait ? 44 : 48}px` : `left:${portrait ? 44 : 48}px`};display:inline-flex;align-items:center;gap:12px;padding:${portrait ? '12px 24px' : '10px 20px'};border-radius:999px;background:rgba(12,14,19,.82);border:1px solid color-mix(in srgb,var(--accent) 42%,rgba(255,255,255,.12));color:#f4f7f2;font-size:${portrait ? 26 : 20}px;font-weight:750;letter-spacing:.03em;opacity:0}
+    .chrome-badge-dot{width:10px;height:10px;border-radius:50%;background:var(--accent)}
+    .chrome-hook{position:absolute;top:${portrait ? 124 : 96}px;left:${portrait ? 44 : 56}px;max-width:${portrait ? 'calc(100% - 88px)' : '64%'};display:flex;flex-direction:column;gap:8px;padding:${portrait ? '22px 28px' : '18px 26px'};border-radius:20px;background:rgba(14,15,19,.88);border-left:8px solid var(--accent);box-shadow:0 18px 44px rgba(0,0,0,.44);opacity:0;visibility:hidden}
+    .hook-eyebrow{font-size:${portrait ? 22 : 18}px;font-weight:800;letter-spacing:.1em;color:var(--accent)}
+    .chrome-hook strong{font-size:${portrait ? 44 : 34}px;line-height:1.26;font-weight:850;color:#fff}
+
+    /* Captions */
+    .caption{display:flex;align-items:flex-end;justify-content:center;gap:.12em;padding:0 ${portrait ? 72 : 110}px ${portrait ? 190 : 92}px;font-size:${baseCaptionPx}px;line-height:1.35;font-weight:800;text-align:center;text-shadow:0 3px 5px #000,0 0 18px #000;white-space:pre-wrap}
+    .caption span{display:inline-block}.caption span.active{color:var(--accent);transform:scale(1.09)}
+    .caption.brand-minimal{align-items:center;padding-bottom:0;font-weight:650;letter-spacing:.02em}.caption.info-card{justify-content:flex-start;text-align:left}.caption.commerce-bold span.active{color:#ffe26d}
+    .caption.pos-bottom{align-items:flex-end;padding-top:0;padding-bottom:${portrait ? 190 : 92}px}
+    .caption.pos-center{align-items:center;padding-top:0;padding-bottom:0}
+    .caption.pos-top{align-items:flex-start;padding-top:${portrait ? 136 : 86}px;padding-bottom:0}
+    #stage.tpl-knowledge-slides .caption{font-size:${slideCaptionPx}px;font-weight:750;justify-content:center;text-align:center}
+    #stage.tpl-knowledge-slides .caption.pos-bottom{padding-bottom:${portrait ? 124 : 56}px}
+    #stage.tpl-paper-whiteboard .caption{color:#1d2621;text-shadow:0 2px 0 rgba(255,253,247,.96),0 0 16px rgba(255,253,247,.96)}
+    #stage.tpl-paper-whiteboard .caption span.active{color:#d9532f}
     @media(prefers-reduced-motion:reduce){.caption span.active{transform:none}}
   `;
 }
@@ -87,6 +361,7 @@ export async function compileFixedTemplate(
   }
 ): Promise<PreparedComposition> {
   assertResolvedPlan(plan);
+  const template = resolvePackagingTemplate(plan.template.id, plan.template.captionStyle);
   const rate = plan.output.playbackRate;
   const assetsDir = path.join(workspace, 'assets');
   await mkdir(assetsDir, { recursive: true });
@@ -106,7 +381,7 @@ export async function compileFixedTemplate(
     const scene = plan.scenes[index];
     const duration = scene.endMs - scene.startMs;
     if (scene.visual.type === 'kinetic-text') {
-      kinetics.push(kineticMarkup(scene.script, scene.startMs / rate, duration / rate, index));
+      kinetics.push(kineticMarkup(scene, scene.startMs / rate, duration / rate, index, plan.scenes.length, plan, template));
       continue;
     }
     let last = index;
@@ -132,32 +407,37 @@ export async function compileFixedTemplate(
     const tag = scene.visual.type === 'image' ? 'img' : 'video';
     const mediaStart = scene.visual.sourceInMs ? ` data-media-start="${seconds(scene.visual.sourceInMs)}"` : '';
     const mediaAttributes = tag === 'video' ? ` muted playsinline data-playback-rate="${rate}"` : '';
-    visuals.push(`<${tag} id="visual-${index}" class="clip visual ${scene.visual.fit}" src="./${escapeHtml(relative)}" preload="auto" data-start="${seconds(scene.startMs / rate)}" data-duration="${seconds((plan.scenes[last].endMs - scene.startMs) / rate)}"${mediaStart} data-track-index="1"${mediaAttributes}></${tag}>`);
+    const motionAttr = scene.visual.motion && scene.visual.motion !== 'none' ? ` data-motion="${escapeHtml(scene.visual.motion)}"` : '';
+    visuals.push(`<${tag} id="visual-${index}" class="clip visual ${scene.visual.fit}" src="./${escapeHtml(relative)}" preload="auto" data-start="${seconds(scene.startMs / rate)}" data-duration="${seconds((plan.scenes[last].endMs - scene.startMs) / rate)}"${mediaStart}${motionAttr} data-track-index="1"${mediaAttributes}></${tag}>`);
     index = last;
   }
 
   const durationSeconds = seconds(plan.narration.durationMs / rate);
   const narrationName = `narration${safeExtension(plan.narration.audioPath)}`;
+  const chrome = chromeMarkup(plan, template, durationSeconds);
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:">
-<style>${compositionCss(plan)}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
-<body><main id="stage" data-composition-id="voxweave-root" data-start="0" data-duration="${durationSeconds}" data-width="${plan.canvas.width}" data-height="${plan.canvas.height}">
+<style>${compositionCss(plan, template)}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
+<body><main id="stage" class="tpl-${escapeHtml(template.id)}" data-template="${escapeHtml(template.id)}" data-composition-id="voxweave-root" data-start="0" data-duration="${durationSeconds}" data-width="${plan.canvas.width}" data-height="${plan.canvas.height}">
 ${visuals.join('\n')}
 <div id="kinetic-layer" data-composition-id="voxweave-kinetics" data-start="0" data-track-index="2">${kinetics.join('\n')}</div>
 <div class="shade"></div>
-<div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="3" data-timeline-role="captions">${cueMarkup(plan)}</div>
-<audio id="narration" class="clip" src="./assets/${narrationName}" preload="auto" data-start="0" data-duration="${durationSeconds}" data-track-index="4"></audio>
+<div id="chrome-layer" data-composition-id="voxweave-chrome" data-start="0" data-track-index="3">${chrome}</div>
+<div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions">${cueMarkup(plan)}</div>
+<audio id="narration" class="clip" src="./assets/${narrationName}" preload="auto" data-start="0" data-duration="${durationSeconds}" data-track-index="5"></audio>
 </main><script>
-function timedLayer(selector,duration){const tl=gsap.timeline({paused:true});for(const el of document.querySelectorAll(selector)){const start=Number(el.dataset.animateStart);const length=Number(el.dataset.animateDuration);tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);tl.set(el,{autoAlpha:0},start+length)}tl.set({}, {}, duration);return tl}
+function timedLayer(selector,duration){const tl=gsap.timeline({paused:true});for(const el of document.querySelectorAll(selector)){const start=Number(el.dataset.animateStart);const length=Number(el.dataset.animateDuration);tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);const reveals=el.querySelectorAll("[data-reveal]");for(const item of reveals){const order=Number(item.dataset.reveal)||0;const offset=Math.min(length*0.35,order*0.09);const dur=Math.max(0.16,Math.min(0.42,length*0.32));tl.fromTo(item,{autoAlpha:0,y:20},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},start+offset)}const stepItems=el.querySelectorAll("[data-step-reveal]");if(stepItems.length){const span=Math.max(0.2,length*0.58);const stepGap=stepItems.length>1?Math.min(0.48,span/stepItems.length):0;const dur=Math.max(0.18,Math.min(0.4,length*0.28));stepItems.forEach((item,idx)=>{const at=start+0.12+idx*stepGap;tl.fromTo(item,{autoAlpha:0,y:22,scale:.98},{autoAlpha:1,y:0,scale:1,duration:dur,ease:"power2.out",immediateRender:false},Math.min(start+Math.max(0,length-dur),at))})}for(const bar of el.querySelectorAll("[data-grow-x]")){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const bar of el.querySelectorAll("[data-grow-y]")){tl.fromTo(bar,{scaleY:0},{scaleY:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const path of el.querySelectorAll(".slide-draw")){tl.fromTo(path,{strokeDasharray:1,strokeDashoffset:1},{strokeDashoffset:0,duration:Math.min(0.75,length*0.5),ease:"power2.out",immediateRender:false},start+0.14)}tl.set(el,{autoAlpha:0},start+length)}tl.set({}, {}, duration);return tl}
+function chromeTimeline(duration){const tl=gsap.timeline({paused:true});const bar=document.querySelector("[data-progress-bar]");if(bar){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:duration,ease:"none"},0)}for(const badge of document.querySelectorAll("[data-chrome-in]")){tl.fromTo(badge,{autoAlpha:0,y:-10},{autoAlpha:1,y:0,duration:Math.min(0.4,duration*0.2)},0.05)}for(const hook of document.querySelectorAll("[data-hook-duration]")){const hDur=Math.min(duration,Number(hook.dataset.hookDuration)||2.8);const enter=Math.min(0.36,hDur*0.25);const exit=Math.min(0.3,hDur*0.2);tl.set(hook,{autoAlpha:0,y:-24},0);tl.to(hook,{autoAlpha:1,y:0,duration:enter,ease:"power2.out"},0.06);tl.to(hook,{autoAlpha:0,y:-16,duration:exit,ease:"power2.in"},Math.max(enter+0.08,hDur-exit))}for(const clip of document.querySelectorAll(".visual[data-motion]")){const start=Number(clip.dataset.start)||0;const dur=Number(clip.dataset.duration)||0;const kind=clip.dataset.motion;if(dur<=0.05)continue;if(kind==="slow-zoom-in")tl.fromTo(clip,{scale:1},{scale:1.06,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="slow-zoom-out")tl.fromTo(clip,{scale:1.06},{scale:1,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="pan-left")tl.fromTo(clip,{scale:1.06,xPercent:2},{scale:1.06,xPercent:-2,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="pan-right")tl.fromTo(clip,{scale:1.06,xPercent:-2},{scale:1.06,xPercent:2,duration:dur,ease:"none",immediateRender:false},start)}tl.set({}, {}, duration);return tl}
 window.__timelines["voxweave-kinetics"]=timedLayer("#kinetic-layer>[data-animate-start]",${durationSeconds});
+window.__timelines["voxweave-chrome"]=chromeTimeline(${durationSeconds});
 window.__timelines["voxweave-captions"]=timedLayer("#caption-layer>[data-animate-start]",${durationSeconds});
 const tl=gsap.timeline({paused:true});tl.set({}, {}, ${durationSeconds});window.__timelines["voxweave-root"]=tl;</script>
 <script src="./hyperframe.runtime.iife.js"></script></body></html>`;
   const entryPath = path.join(workspace, 'index.html');
   await writeFile(entryPath, html, 'utf8');
   await writeFile(path.join(workspace, 'composition.json'), `${JSON.stringify({
-    planId: plan.id, revision: plan.revision, template: plan.template, durationMs: Math.round(plan.narration.durationMs / rate)
+    planId: plan.id, revision: plan.revision, template: { ...plan.template, resolvedId: template.id }, durationMs: Math.round(plan.narration.durationMs / rate)
   }, null, 2)}\n`, 'utf8');
   return { entryUrl: entryPath, workspace, durationMs: Math.round(plan.narration.durationMs / rate) };
 }

@@ -1,5 +1,6 @@
 import { EditPlanSchema, type EditPlan, type Scene } from '../../shared/edit-plan.js';
 import { SearchAssetsRequestSchema, type AssetGroupMode, type MediaSourcePolicy } from '../../shared/library.js';
+import { resolvePackagingTemplate } from '../../shared/templates.js';
 import { fillOnlineMedia, type AutomaticMediaProvider } from './automatic-media.js';
 import type { LibraryDatabase } from './database.js';
 import { searchAssets } from './search.js';
@@ -231,7 +232,7 @@ export async function selectSemanticBroll(
     ((asset.type === 'video' && (asset.durationMs ?? 0) >= 500) || (!options.videoOnly && asset.type === 'image'))
   );
   if (!eligible.length) return plan;
-  const minScore = options.minScore ?? 0.48;
+  const minScore = options.minScore ?? 0.62;
   const scenes: Scene[] = [];
   let changed = false;
   for (let sceneIndex = 0; sceneIndex < plan.scenes.length; sceneIndex++) {
@@ -356,6 +357,44 @@ function hasUnfilled(plan: EditPlan): boolean {
   return plan.scenes.some(scene => scene.visual.type === 'kinetic-text');
 }
 
+/** Merge contiguous unfilled kinetic-text shards that came from the same sentence so storyboard cards stay 1-to-1 with narration sentences. */
+export function mergeAdjacentKineticScenes(plan: EditPlan, now?: Date): EditPlan {
+  if (plan.scenes.length <= 1) return plan;
+  const merged: Scene[] = [];
+  let changed = false;
+  for (const scene of plan.scenes) {
+    const prev = merged.at(-1);
+    const sameOrigin = prev
+      && prev.visual.type === 'kinetic-text'
+      && scene.visual.type === 'kinetic-text'
+      && prev.endMs === scene.startMs
+      && prev.script === scene.script
+      && (prev.originSceneId ?? prev.id) === (scene.originSceneId ?? scene.id);
+    if (sameOrigin) {
+      changed = true;
+      const combinedDuration = scene.endMs - prev.startMs;
+      merged[merged.length - 1] = {
+        ...prev,
+        id: prev.originSceneId ?? prev.id,
+        endMs: scene.endMs,
+        visual: {
+          ...prev.visual,
+          intent: { ...prev.visual.intent, minDurationMs: combinedDuration }
+        }
+      };
+    } else {
+      merged.push(scene);
+    }
+  }
+  if (!changed) return plan;
+  return EditPlanSchema.parse({
+    ...plan,
+    revision: plan.revision + 1,
+    updatedAt: (now ?? new Date()).toISOString(),
+    scenes: merged
+  });
+}
+
 /**
  * Unified local + group pool + semantic + online media selection pipeline.
  * Honors user media source policy ('prefer-local' | 'local-only') and optional project asset group ('prefer' | 'only').
@@ -373,6 +412,14 @@ export async function selectCompositionMedia(
   const signal = options.signal ?? new AbortController().signal;
   const progress = options.progress ?? (() => {});
   const now = options.now;
+
+  // Knowledge Slides pure-script mode intentionally keeps structured motion-graphics slides
+  // unless the user explicitly attached a source video or an asset group.
+  const template = resolvePackagingTemplate(initialPlan.template.id, initialPlan.template.captionStyle);
+  if (template.prefersKnowledgeSlides && !initialPlan.input.sourceVideoPath && !requestedGroupId) {
+    progress(0.84, '知识科普模板将保留结构化动态图文分镜…');
+    return initialPlan;
+  }
 
   let resolved = initialPlan;
   const commit = async (next: EditPlan) => {
@@ -449,6 +496,7 @@ export async function selectCompositionMedia(
 
   // 4. Split remaining long gaps and fill with short local videos or still images.
   if (hasUnfilled(resolved)) {
+    const beforeFilledCount = resolved.scenes.filter(scene => scene.visual.type !== 'kinetic-text').length;
     let filled = splitUnfilledScenes(resolved);
     if (activeGroupId) {
       filled = selectBroll(filled, database, now, { avoidAssetIds, groupId: activeGroupId, allowUnmatched: true });
@@ -459,8 +507,8 @@ export async function selectCompositionMedia(
         filled = await selectSemanticBroll(filled, database, semantic, { avoidAssetIds, signal, now });
       }
     }
-    if (filled.scenes.some((scene, idx) => scene.visual.assetId !== resolved.scenes[idx]?.visual.assetId) ||
-        filled.scenes.length !== resolved.scenes.length) {
+    const afterFilledCount = filled.scenes.filter(scene => scene.visual.type !== 'kinetic-text').length;
+    if (afterFilledCount > beforeFilledCount) {
       await commit(filled);
     }
   }
@@ -476,6 +524,11 @@ export async function selectCompositionMedia(
       { types: ['image'] }
     );
     await commit(images);
+  }
+
+  // Collapse any contiguous unfilled kinetic-text shards back into single sentence cards.
+  if (hasUnfilled(resolved)) {
+    await commit(mergeAdjacentKineticScenes(resolved, now));
   }
 
   // 6. Contextual warning when scenes remain kinetic-text.

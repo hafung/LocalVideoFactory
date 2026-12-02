@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Library, Settings2 } from 'lucide-react';
+import { History, Library, Settings2 } from 'lucide-react';
 import { App, type WorkspaceDialog } from './App';
 import { TalkingHead } from './TalkingHead';
 import type { AssetGroup, MediaAsset } from '../shared/library';
@@ -41,6 +41,7 @@ export function Workspace() {
         <button aria-pressed={mode === 'talking-head'} onClick={() => setMode('talking-head')}>口播精剪</button>
       </nav>
       <div className="workspace-actions no-drag">
+        {mode === 'script' && <button className="library-button" aria-label="历史工程" onClick={() => setDialog('projects')}><History size={15}/><span>历史工程</span></button>}
         <button className="library-button" aria-label="素材库" onClick={() => setDialog('library')}><Library size={16}/><span>素材库</span></button>
         <button className="icon-button" aria-label="打开创作设置" title="创作设置" onClick={() => setDialog('settings')}><Settings2 size={17}/></button>
       </div>
