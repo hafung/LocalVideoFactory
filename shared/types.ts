@@ -161,7 +161,12 @@ export interface VoxWeaveApi {
     captionStyle?: import('./templates.js').CaptionStyle;
     captionPosition?: import('./templates.js').CaptionPosition;
     captionSize?: import('./templates.js').CaptionSize;
+    fontId?: string;
   }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
+  listFonts(): Promise<import('./fonts.js').VideoFontItem[]>;
+  downloadFont(fontId: string): Promise<import('./fonts.js').VideoFontItem[]>;
+  importFont(): Promise<{ font: import('./fonts.js').VideoFontItem; list: import('./fonts.js').VideoFontItem[] } | null>;
+  removeFont(fontId: string): Promise<import('./fonts.js').VideoFontItem[]>;
   listCreationPresets(): Promise<import('./templates.js').CreationPreset[]>;
   saveCreationPreset(input: import('./templates.js').SaveCreationPresetInput): Promise<import('./templates.js').CreationPreset>;
   deleteCreationPreset(id: string): Promise<void>;
@@ -170,7 +175,11 @@ export interface VoxWeaveApi {
   openProject(projectId: string): Promise<{ plan: EditPlan; preview?: CompositionProgressEvent['preview'] }>;
   deleteProject(projectId: string): Promise<void>;
   newProject(): Promise<void>;
-  updateScene(projectId: string, sceneId: string, patch: { motion?: import('./edit-plan.js').Scene['visual']['motion']; transition?: import('./edit-plan.js').Scene['transition'] }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
+  updateScene(projectId: string, sceneId: string, patch: {
+    motion?: import('./edit-plan.js').Scene['visual']['motion'];
+    transition?: import('./edit-plan.js').Scene['transition'];
+    slide?: import('./templates.js').KnowledgeSlide;
+  }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
   workspaceCacheInfo(): Promise<WorkspaceCacheInfo>;
   clearWorkspaceCache(scope: 'temp' | 'history'): Promise<ClearCacheResult>;
   listSceneCandidates(projectId: string, sceneId: string, query?: string, throughSceneId?: string): Promise<SceneCandidateResult>;

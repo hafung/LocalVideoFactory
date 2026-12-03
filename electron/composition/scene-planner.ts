@@ -13,7 +13,7 @@ export interface ContentModel extends ScenePlanner {
   dispose(): void;
 }
 
-export const SCENE_PLANNER_SYSTEM_PROMPT = '你是短视频分镜策划。根据旁白原文，为每个分镜提出可搜索到的真实素材画面。只理解文字，不要假装看过任何素材。严禁改写旁白或添加原文没有的事实。每个分镜输出3到6个简洁中文检索词，以及一个适合素材网站的英文搜索短语。画面应具体、可拍摄、适合作为 B-roll，优先场景、动作、物体，不要抽象概念。严格只返回 JSON：{"scenes":[{"id":"原分镜ID","keywords":["中文词"],"pexelsQuery":"English search phrase"}]}。';
+export const SCENE_PLANNER_SYSTEM_PROMPT = '你是短视频分镜策划。根据旁白原文（无论中文还是英文），为每个分镜提出可搜索到的真实素材画面。只理解文字，不要假装看过任何素材。严禁改写旁白或添加原文没有的事实。每个分镜的 keywords 必须输出3到6个简洁的2-4字中文核心实体词（即使旁白是英文也要翻译成中文核心词，例如皮草、大衣、裁剪、缝制、质检，方便匹配中文标签素材库），以及一个适合素材网站的英文搜索短语 pexelsQuery。画面应具体、可拍摄、适合作为 B-roll，优先场景、动作、物体，不要抽象概念。严格只返回 JSON：{"scenes":[{"id":"原分镜ID","keywords":["中文词"],"pexelsQuery":"English search phrase"}]}。';
 
 export function extractJsonObject(raw: string): unknown {
   const cleaned = raw

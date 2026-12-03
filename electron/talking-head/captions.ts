@@ -14,7 +14,10 @@ export function talkOutputCaptions(project: TalkProject): TalkOutputCue[] {
   const spans = talkTimeline(project);
   return project.cues.flatMap(cue => {
     const text = cue.text.replace(/\|/gu, ''), chars = Array.from(text);
-    if (!text.trim()) return [];
+    const trimmed = text.trim();
+    if (!trimmed) return [];
+    // Skip legacy ASR punctuation-only orphan cues (e.g. a lone "。") while preserving explicit user symbol edits.
+    if (nonLexical.test(trimmed) && cue.text.trim() === cue.originalText.trim()) return [];
     const characterSizes = chars.map(char => Array.from(char.normalize('NFKC').toLocaleLowerCase('zh-CN'))
       .filter(item => !nonLexical.test(item)).length);
     const spokenCharacters = characterSizes.reduce((total, size) => total + size, 0);
@@ -90,22 +93,27 @@ function timestamp(milliseconds: number, ass = false): string {
   return `${String(Math.floor(seconds / 3600)).padStart(ass ? 1 : 2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}${ass ? '.' : ','}${String(units % base).padStart(ass ? 2 : 3, '0')}`;
 }
 export function talkSrt(project: TalkProject): string {
+  const rate = project.playbackRate ?? 1;
   return talkOutputCaptions(project).map((cue, index) => {
     // An empty line terminates a cue in SRT.
     const text = cue.text.split('\n').map(line => line.trim()).filter(Boolean).join('\n');
-    return `${index + 1}\n${timestamp(cue.startMs)} --> ${timestamp(cue.endMs)}\n${text}\n`;
+    return `${index + 1}\n${timestamp(cue.startMs / rate)} --> ${timestamp(Math.max(cue.startMs / rate + 1, cue.endMs / rate))}\n${text}\n`;
   }).join('\n');
 }
 const assEscape = (value: string) => value.replace(/\\/gu, '＼').replace(/\{/gu, '｛').replace(/\}/gu, '｝').replace(/\r?\n/gu, '\\N');
-export function talkAss(project: TalkProject): string {
+export function talkAss(project: TalkProject, fontName = 'Microsoft YaHei'): string {
+  const rate = project.playbackRate ?? 1;
   const { width, height } = talkCanvas(project), portrait = height > width;
   const margin = talkCaptionMargins(width, height);
-  const verticalMargin = project.captions.position === 'top' ? margin.top : margin.bottom;
+  const pos = project.captions.position;
+  const verticalMargin = pos === 'top' ? margin.top : pos === 'center' ? 0 : pos === 'lower-middle' ? (portrait ? 24 : 16) : margin.bottom;
+  const alignment = pos === 'top' ? 8 : pos === 'center' ? 5 : 2;
   const size = Math.round(width * (portrait ? .055 : .036));
-  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Microsoft YaHei,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,${project.captions.position === 'top' ? 8 : 2},${Math.round(width * margin.left / 100)},${Math.round(width * margin.right / 100)},${Math.round(height * verticalMargin / 100)},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
+  const header = `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,${fontName},${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2,2,${alignment},${Math.round(width * margin.left / 100)},${Math.round(width * margin.right / 100)},${Math.round(height * verticalMargin / 100)},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n`;
   if (!project.captions.enabled) return header;
   return header + talkOutputCaptions(project).flatMap(cue => talkCaptionStates(cue, project.captions).flatMap(state => {
-    if (Math.round(state.endMs / 10) <= Math.round(state.startMs / 10) || state.visibleEnd === 0) return [];
+    const startMs = state.startMs / rate, endMs = state.endMs / rate;
+    if (Math.round(endMs / 10) <= Math.round(startMs / 10) || state.visibleEnd === 0) return [];
     const chars = Array.from(cue.text);
     const slice = (start: number, end?: number) => assEscape(chars.slice(start, end).join(''));
     const activeStart = Math.min(state.visibleEnd, state.activeStart ?? state.visibleEnd);
@@ -115,6 +123,6 @@ export function talkAss(project: TalkProject): string {
     const active = activeStart < activeEnd ? `{${effect}}${slice(activeStart, activeEnd)}{\\r}` : '';
     const hidden = state.visibleEnd < chars.length ? `{\\alpha&HFF&}${slice(state.visibleEnd)}` : '';
     const value = slice(0, activeStart) + active + slice(activeEnd, state.visibleEnd) + hidden;
-    return [`Dialogue: 0,${timestamp(state.startMs, true)},${timestamp(state.endMs, true)},Default,,0,0,0,,${value}`];
+    return [`Dialogue: 0,${timestamp(startMs, true)},${timestamp(endMs, true)},Default,,0,0,0,,${value}`];
   })).join('\n') + '\n';
 }

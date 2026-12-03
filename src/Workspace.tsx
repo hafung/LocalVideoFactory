@@ -3,6 +3,7 @@ import { History, Library, Settings2 } from 'lucide-react';
 import { App, type WorkspaceDialog } from './App';
 import { TalkingHead } from './TalkingHead';
 import type { AssetGroup, MediaAsset } from '../shared/library';
+import type { VideoFontItem } from '../shared/fonts';
 import appIcon from '../build/icon.svg';
 import './talking-head.css';
 
@@ -15,6 +16,7 @@ export function Workspace() {
   const [dialog, setDialog] = useState<WorkspaceDialog>();
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [assetGroups, setAssetGroups] = useState<AssetGroup[]>([]);
+  const [fonts, setFonts] = useState<VideoFontItem[]>([]);
   const refreshAssets = useCallback(async () => {
     const [items, groups] = await Promise.all([
       window.voxweave?.listAssets?.(),
@@ -23,7 +25,11 @@ export function Workspace() {
     if (items) setAssets(items);
     if (groups) setAssetGroups(groups);
   }, []);
-  useEffect(() => { void refreshAssets().catch(() => undefined); }, [refreshAssets]);
+  const refreshFonts = useCallback(async () => {
+    const items = await window.voxweave?.listFonts?.();
+    if (items) setFonts(items);
+  }, []);
+  useEffect(() => { void refreshAssets().catch(() => undefined); void refreshFonts().catch(() => undefined); }, [refreshAssets, refreshFonts]);
   const scriptPane = useRef<HTMLDivElement>(null), talkPane = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try { localStorage.setItem('voxweave-workflow', mode); } catch { /* Storage may be disabled. */ }
@@ -47,10 +53,10 @@ export function Workspace() {
       </div>
     </header>
     <div ref={scriptPane} className="workflow-pane" hidden={mode !== 'script'}>
-      <App active={mode === 'script'} dialog={dialog} openDialog={setDialog} assets={assets} assetGroups={assetGroups} refreshAssets={refreshAssets}/>
+      <App active={mode === 'script'} dialog={dialog} openDialog={setDialog} assets={assets} assetGroups={assetGroups} refreshAssets={refreshAssets} fonts={fonts} refreshFonts={refreshFonts}/>
     </div>
     <div ref={talkPane} className="workflow-pane" hidden={mode !== 'talking-head'}>
-      {visitedTalk && <TalkingHead active={mode === 'talking-head'} assets={assets} dialogOpen={Boolean(dialog)} openLibrary={() => setDialog('library')}/>}
+      {visitedTalk && <TalkingHead active={mode === 'talking-head'} assets={assets} fonts={fonts} dialogOpen={Boolean(dialog)} openLibrary={() => setDialog('library')} openAudioLibrary={() => setDialog('audio')} openSettings={() => setDialog('settings')}/>}
     </div>
   </div>;
 }

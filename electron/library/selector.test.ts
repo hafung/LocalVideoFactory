@@ -408,4 +408,34 @@ describe('selectCompositionMedia (M1 asset groups & offline source policy)', () 
     expect(result.scenes[0].visual.type).toBe('kinetic-text');
     database.close();
   });
+
+  it('matches an English faux-fur outerwear script to local clips with Chinese tags like 人工/皮草/制作/成品', async () => {
+    const database = new LibraryDatabase(':memory:');
+    database.upsert({
+      ...makeVideo('fur-clip', 'c', ['视频', '竖屏', '高清'], 20000),
+      name: 'kf2537.mp4',
+      manualTags: ['人工', '皮草', '制作', '成品'],
+      tags: ['视频', '竖屏', '高清', '人工', '皮草', '制作', '成品']
+    });
+    const draft = planDraft({
+      script: 'What makes the seams on a faux fur coat almost disappear? As we stitch the panels together, the coat is ready for its last inspection.',
+      voiceId: 'vivian',
+      mediaSourcePolicy: 'local-only'
+    });
+    const resolved = resolveEditPlan(draft, {
+      narration: {
+        audioPath: '/voice.wav',
+        durationMs: 6000,
+        segments: draft.scenes.map((scene, index) => ({
+          id: scene.id,
+          text: scene.script,
+          startMs: index * 3000,
+          endMs: (index + 1) * 3000
+        }))
+      }
+    });
+    const result = await selectCompositionMedia(resolved, { database });
+    expect(result.scenes.every(scene => scene.visual.assetId === 'fur-clip')).toBe(true);
+    database.close();
+  });
 });

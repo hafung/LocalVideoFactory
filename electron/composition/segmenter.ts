@@ -71,10 +71,39 @@ export function indexSearchText(text: string): string {
   return tokenizeSearchText(text).join(' ');
 }
 
+const englishStopWords = new Set([
+  'the', 'and', 'for', 'that', 'this', 'these', 'those', 'with', 'from', 'into', 'onto', 'upon',
+  'what', 'when', 'where', 'which', 'while', 'how', 'why', 'who', 'whom', 'whose',
+  'are', 'was', 'were', 'been', 'being', 'have', 'has', 'had', 'does', 'did', 'done',
+  'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must',
+  'your', 'yours', 'our', 'ours', 'their', 'theirs', 'its', 'his', 'her', 'hers',
+  'you', 'they', 'them', 'she', 'him', 'not', 'but', 'all', 'any', 'each', 'every', 'some',
+  'more', 'most', 'very', 'just', 'also', 'only', 'even', 'still', 'almost', 'really',
+  'before', 'after', 'then', 'once', 'about', 'around', 'along', 'through', 'over', 'under',
+  'between', 'out', 'off', 'back', 'away', 'down', 'here', 'there', 'now', 'than', 'too',
+  'make', 'makes', 'made', 'start', 'starts', 'stay', 'stays', 'ready', 'bring', 'brings',
+  'together', 'place', 'side', 'first', 'last', 'final', 'mind', 'get', 'gets', 'keep', 'keeps',
+  'take', 'takes', 'give', 'gives', 'see', 'look', 'looks', 'way', 'one', 'two', 'new', 'well'
+]);
+
 export function extractChineseKeywords(text: string, limit = 5): string[] {
-  return tfIdf.extractKeywords(jieba, text, limit)
+  const fromTfIdf = tfIdf.extractKeywords(jieba, text, Math.max(limit * 3, 15))
     .map(item => item.keyword.trim())
-    .filter(keyword => keyword.length > 1 && !punctuation.test(keyword));
+    .filter(keyword => {
+      if (keyword.length <= 1 || punctuation.test(keyword)) return false;
+      if (/^[a-z]+$/iu.test(keyword)) return keyword.length >= 3 && !englishStopWords.has(keyword.toLowerCase());
+      return true;
+    });
+  if (fromTfIdf.length >= limit) return fromTfIdf.slice(0, limit);
+  const seen = new Set(fromTfIdf.map(word => word.toLowerCase()));
+  for (const match of text.matchAll(/[A-Za-z][A-Za-z0-9-]{2,}/gu)) {
+    const word = match[0].toLowerCase();
+    if (englishStopWords.has(word) || seen.has(word)) continue;
+    seen.add(word);
+    fromTfIdf.push(word);
+    if (fromTfIdf.length >= limit) break;
+  }
+  return fromTfIdf.slice(0, limit);
 }
 
 export function loadProjectDictionary(entries: string[]): void {

@@ -172,8 +172,11 @@ export async function prepareTalkVoiceAudition(project: TalkProject, directory: 
 export async function prepareTalkAudio(project: TalkProject, directory: string, tools: TalkMediaTools,
   resolveAsset: (id: string) => string, signal?: AbortSignal): Promise<string> {
   const spans = talkTimeline(project);
+  const rate = project.playbackRate ?? 1;
   const { voiceEnhancement, ...levels } = project.audio;
-  const inputs = voiceEnhancement === 'off' ? ['talk-audio-v2', spans, levels] : ['talk-audio-v3', spans, project.audio];
+  const inputs = rate !== 1
+    ? ['talk-audio-v4', spans, project.audio, rate]
+    : voiceEnhancement === 'off' ? ['talk-audio-v2', spans, levels] : ['talk-audio-v3', spans, project.audio];
   const key = createHash('sha256').update(JSON.stringify(inputs)).digest('hex').slice(0, 24);
   const media = path.join(directory, 'media'), output = path.join(media, `mix-${key}.wav`);
   try { await access(output); return output; } catch { /* First render of this edit. */ }
@@ -181,15 +184,16 @@ export async function prepareTalkAudio(project: TalkProject, directory: string, 
   const padded = path.join(media, `mix-${key}.padded.wav`);
   try {
     await cutTalkAudio(tools.ffmpegPath, raw, spans, path.join(media, 'source.mp4'), signal);
-    await mixNarration(tools.ffmpegPath, raw, temporary, spans.at(-1)!.outputEndMs, {
-      narrationVolume: project.audio.voiceVolume, voiceEnhancement,
+    const baseDurationMs = spans.at(-1)!.outputEndMs;
+    await mixNarration(tools.ffmpegPath, raw, temporary, baseDurationMs, {
+      narrationVolume: project.audio.voiceVolume, voiceEnhancement, playbackRate: rate,
       bgm: project.audio.bgmAssetId ? { path: resolveAsset(project.audio.bgmAssetId), volume: project.audio.bgmVolume,
         ducking: project.audio.ducking } : undefined
     }, signal);
     // The shared loudness/limiter chain can flush a slightly shorter tail. Keep exact
     // output duration here, without changing the original mode's mixing behavior.
     await run(tools.ffmpegPath, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', temporary,
-      '-af', 'apad', '-t', String(spans.at(-1)!.outputEndMs / 1000), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', padded],
+      '-af', 'apad', '-t', String(baseDurationMs / 1000 / rate), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', padded],
     { windowsHide: true, signal, maxBuffer: 1024 * 1024 });
     signal?.throwIfAborted();
     await rename(padded, output); return output;

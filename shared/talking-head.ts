@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { VoiceEnhancementSchema } from './voice-enhancement.js';
+import { VideoFontIdSchema } from './fonts.js';
 import type { PublishDraft } from './publishing.js';
 
 // Deliberately separate from EditPlan: recorded speech is the source of truth.
@@ -12,14 +13,17 @@ export const TalkPresenterCornerSchema = z.enum(['top-right', 'bottom-right', 't
 export type TalkPresenterCorner = z.infer<typeof TalkPresenterCornerSchema>;
 export const TalkPresenterShapeSchema = z.enum(['rounded', 'circle']);
 export type TalkPresenterShape = z.infer<typeof TalkPresenterShapeSchema>;
+export const TalkPresenterThemeSchema = z.enum(['midnight', 'whiteboard', 'obsidian']);
+export type TalkPresenterTheme = z.infer<typeof TalkPresenterThemeSchema>;
 export const TalkPresenterSchema = z.object({
   enabled: z.boolean().default(false),
   corner: TalkPresenterCornerSchema.default('bottom-right'),
   size: z.number().int().min(18).max(46).default(28),
-  shape: TalkPresenterShapeSchema.default('rounded')
+  shape: TalkPresenterShapeSchema.default('rounded'),
+  theme: TalkPresenterThemeSchema.optional()
 }).strict();
 export type TalkPresenter = z.infer<typeof TalkPresenterSchema>;
-export const defaultTalkPresenter: TalkPresenter = { enabled: false, corner: 'bottom-right', size: 28, shape: 'rounded' };
+export const defaultTalkPresenter: TalkPresenter = { enabled: false, corner: 'bottom-right', size: 28, shape: 'rounded', theme: 'midnight' };
 export const TalkFramingSchema = z.object({
   aspect: z.enum(['source', '9:16', '16:9', '1:1']), layout: z.enum(['fit', 'crop']),
   x: z.number().int().min(0).max(100), y: z.number().int().min(0).max(100),
@@ -31,8 +35,9 @@ export const TalkCaptionSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   reveal: z.enum(['sentence', 'character', 'phrase']).default('phrase'),
   highlight: z.enum(['none', 'color', 'box', 'scale']).default('color'),
-  position: z.enum(['bottom', 'top']).default('bottom'),
-  size: z.enum(['compact', 'standard', 'large']).optional()
+  position: z.enum(['bottom', 'lower-middle', 'center', 'top']).default('bottom'),
+  size: z.enum(['compact', 'standard', 'large']).optional(),
+  fontId: VideoFontIdSchema.optional()
 }).strict();
 export const TalkTokenSchema = z.object({
   text: z.string().min(1).max(1000), startMs: ms, endMs: ms,
@@ -78,6 +83,7 @@ export const TalkProjectSchema = z.object({
   }).strict(),
   strength: TalkStrengthSchema, captions: TalkCaptionSettingsSchema,
   framing: TalkFramingSchema.optional(),
+  playbackRate: z.number().min(0.5).max(2.5).optional(),
   // Raw cues/tokens always use source time, including after cuts and corrections.
   cues: z.array(TalkCueSchema).max(100000), cuts: z.array(TalkCutSchema).max(100000),
   speech: z.array(TalkRangeSchema).max(100000), silence: z.array(TalkRangeSchema).max(100000),
@@ -147,6 +153,9 @@ export function talkTimeline(project: Pick<TalkProject, 'source' | 'cuts'>): Tal
   }
   return spans;
 }
+export function talkPlaybackRate(project: Pick<TalkProject, 'playbackRate'>): number {
+  return project.playbackRate ?? 1;
+}
 export function talkDuration(project: Pick<TalkProject, 'source' | 'cuts'>): number {
   return talkTimeline(project).at(-1)?.outputEndMs ?? 0;
 }
@@ -166,6 +175,7 @@ export const TalkCreateSchema = z.object({ sourcePath: z.string().min(1),
 export const TalkUpdateSchema = z.object({
   revision: z.number().int().positive(), strength: TalkStrengthSchema.optional(),
   captions: TalkCaptionSettingsSchema.optional(), audio: TalkProjectSchema.shape.audio.optional(), framing: TalkFramingSchema.optional(),
+  playbackRate: z.number().min(0.5).max(2.5).optional(),
   edits: z.array(z.object({ cueId: z.string().min(1).max(160), text: z.string().max(2000) }).strict()).max(100000).optional(),
   cutDecisions: z.array(z.object({ cutId: z.string().min(1).max(160), applied: z.boolean() }).strict()).max(100000).optional(),
   manualCut: TalkRangeSchema.optional(), overlays: z.array(TalkOverlaySchema).max(2000).optional()

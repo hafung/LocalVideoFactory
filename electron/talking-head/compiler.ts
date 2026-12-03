@@ -12,8 +12,9 @@ import {
 } from '../../shared/talking-head.js';
 import { deriveKnowledgeSlide, type KnowledgeSlide } from '../../shared/templates.js';
 import { talkCaptionStates, talkOutputCaptions } from './captions.js';
-import { escapeHtml } from '../renderers/template-compiler.js';
+import { escapeHtml, type FontResolver } from '../renderers/template-compiler.js';
 import type { PreparedComposition } from '../renderers/renderer.js';
+import { defaultResolvedVideoFont } from '../../shared/fonts.js';
 
 const require = createRequire(import.meta.url);
 const sec = (time: number) => (time / 1000).toFixed(3);
@@ -94,10 +95,20 @@ function renderTalkSlide(slide: KnowledgeSlide, startMs: number, endMs: number, 
 }
 
 export async function compileTalkTemplate(project: TalkProject, directory: string, workspace: string,
-  audioPath: string, resolveAsset: TalkAssetResolver): Promise<PreparedComposition> {
-  const spans = talkTimeline(project), durationMs = talkDuration(project);
+  audioPath: string, resolveAsset: TalkAssetResolver, resolveFont: FontResolver = defaultResolvedVideoFont): Promise<PreparedComposition> {
+  const spans = talkTimeline(project), rate = project.playbackRate ?? 1;
+  const rawDurationMs = talkDuration(project), durationMs = Math.round(rawDurationMs / rate);
   if (durationMs < 34) throw new Error('口播成片至少需要保留一帧画面');
   const assets = path.join(workspace, 'assets'); await mkdir(assets, { recursive: true });
+  const font = resolveFont(project.captions.fontId);
+  let fontAssetRel: string | undefined;
+  const fontCopyTasks: Promise<unknown>[] = [];
+  if (font.fontFilePath) {
+    const ext = path.extname(font.fontFilePath).toLowerCase();
+    const safeExt = /^\.[a-z0-9]{1,8}$/u.test(ext) ? ext : '.ttf';
+    fontAssetRel = `assets/video-font${safeExt}`;
+    fontCopyTasks.push(copyFile(font.fontFilePath, path.join(workspace, fontAssetRel)));
+  }
   let runtime = await readFile(require.resolve('@hyperframes/core/runtime'), 'utf8');
   const floor = 'Math.max(1,k||1,A??0)';
   if (runtime.split(floor).length !== 2) throw new Error('渲染运行库已变化，请更新口播时长适配');
@@ -106,7 +117,8 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
     writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), runtime),
     copyFile(require.resolve('gsap/dist/gsap.min.js'), path.join(workspace, 'gsap.min.js')),
     materialize(path.join(directory, 'media', 'source.mp4'), path.join(assets, 'source.mp4')),
-    materialize(audioPath, path.join(assets, 'voice.wav'))
+    materialize(audioPath, path.join(assets, 'voice.wav')),
+    ...fontCopyTasks
   ]);
 
   const { width, height } = talkCanvas(project);
@@ -114,15 +126,16 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
   const framing = project.framing ?? defaultTalkFraming;
   const presenter = framing.presenter?.enabled ? framing.presenter : undefined;
   const crop = framing.aspect !== 'source' && framing.layout === 'crop';
+  const rateAttr = rate === 1 ? '' : ` data-playback-rate="${rate}"`;
 
-  const base = spans.map((span, index) => `<video id="source-${index}" class="clip base${presenter ? ' presenter-pip' : ''}" src="./assets/source.mp4" muted playsinline preload="auto" data-start="${sec(span.outputStartMs)}" data-duration="${sec(span.outputEndMs - span.outputStartMs)}" data-media-start="${sec(span.startMs)}" data-track-index="${presenter ? 4 : 1}"></video>`).join('\n');
+  const base = spans.map((span, index) => `<video id="source-${index}" class="clip base${presenter ? ' presenter-pip' : ''}" src="./assets/source.mp4" muted playsinline preload="auto"${rateAttr} data-start="${sec(span.outputStartMs / rate)}" data-duration="${sec((span.outputEndMs - span.outputStartMs) / rate)}" data-media-start="${sec(span.startMs)}" data-track-index="${presenter ? 4 : 1}"></video>`).join('\n');
 
-  const slideBlocks = presenter ? buildTalkSlideBlocks(project, durationMs) : [];
+  const slideBlocks = presenter ? buildTalkSlideBlocks(project, rawDurationMs) : [];
   const slidesMarkup = presenter
     ? slideBlocks.map((block, index) => renderTalkSlide(
         deriveKnowledgeSlide(block.text, { index, totalScenes: slideBlocks.length }),
-        block.startMs,
-        block.endMs,
+        block.startMs / rate,
+        block.endMs / rate,
         index,
         slideBlocks.length,
         portrait
@@ -151,14 +164,14 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
       if (endMs <= startMs) continue;
       const shift = span.outputStartMs - span.startMs;
       const id = `overlay-${overlayIndex++}`;
-      if (!asset) overlays.push(graphic(overlay, startMs + shift, endMs + shift, id));
+      if (!asset) overlays.push(graphic(overlay, (startMs + shift) / rate, (endMs + shift) / rate, id));
       else {
         const mediaStart = overlay.sourceInMs + startMs - cue.startMs;
         const length = asset.type === 'video' ? Math.min(endMs - startMs, (asset.durationMs ?? 0) - mediaStart) : endMs - startMs;
         if (length <= 0) continue;
         const tag = asset.type === 'video' ? 'video' : 'img';
         const scaleStyle = overlay.layout === 'pip' && overlay.scale ? ` style="width:${overlay.scale}%"` : '';
-        overlays.push(`<${tag} id="${id}" class="clip media-overlay ${overlay.layout} ${overlay.position}"${scaleStyle} src="./assets/${escapeHtml(relative!)}" data-start="${sec(startMs + shift)}" data-duration="${sec(length)}" data-track-index="2"${tag === 'video' ? ` muted playsinline data-media-start="${sec(mediaStart)}"` : ''}></${tag}>`);
+        overlays.push(`<${tag} id="${id}" class="clip media-overlay ${overlay.layout} ${overlay.position}"${scaleStyle} src="./assets/${escapeHtml(relative!)}" data-start="${sec((startMs + shift) / rate)}" data-duration="${sec(length / rate)}" data-track-index="2"${tag === 'video' ? ` muted playsinline${rateAttr} data-media-start="${sec(mediaStart)}"` : ''}></${tag}>`);
       }
     }
   }
@@ -170,7 +183,7 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
       const active = visible && state.activeStart !== undefined && start >= state.activeStart && end <= state.activeEnd!;
       return `<span class="${visible ? active ? 'active' : '' : 'unrevealed'}">${escapeHtml(chars.slice(start, end).join(''))}</span>`;
     }).join('');
-    return `<div class="caption ${project.captions.position} effect-${project.captions.highlight}" id="caption-${escapeHtml(cue.id)}-${index}" data-animate-start="${sec(state.startMs)}" data-animate-duration="${sec(state.endMs - state.startMs)}"><p>${text}</p></div>`;
+    return `<div class="caption ${project.captions.position} effect-${project.captions.highlight}" id="caption-${escapeHtml(cue.id)}-${index}" data-animate-start="${sec(state.startMs / rate)}" data-animate-duration="${sec((state.endMs - state.startMs) / rate)}"><p>${text}</p></div>`;
   })).join('\n') : '';
   const margin = talkCaptionMargins(width, height);
   const sizeScale = project.captions.size === 'compact' ? 0.82 : project.captions.size === 'large' ? 1.2 : 1;
@@ -178,6 +191,7 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
   const pipSize = presenter?.size ?? 28;
   const pipCorner = presenter?.corner ?? 'bottom-right';
   const pipShape = presenter?.shape ?? 'rounded';
+  const pipTheme = presenter?.theme ?? 'midnight';
   const pipInsetX = portrait ? '4.5%' : '3.5%';
   const pipInsetY = portrait ? '6%' : '5.5%';
   const pipPosCss = pipCorner === 'top-right'
@@ -188,10 +202,14 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
         ? `bottom:${portrait ? '14%' : '9%'};left:${pipInsetX};top:auto;right:auto`
         : `bottom:${portrait ? '14%' : '9%'};right:${pipInsetX};top:auto;left:auto`;
 
+  const fontFaceCss = fontAssetRel
+    ? `@font-face{font-family:"VoxVideoFont";src:url("./${escapeHtml(fontAssetRel)}") format("${font.fontFormat ?? 'truetype'}");font-weight:100 900;font-display:block}`
+    : '';
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:">
 <style>
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090b}body{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:#fff}#stage{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:#080c13}
+${fontFaceCss}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08090b}body{font-family:${font.cssFontFamily};color:#fff}#stage{position:relative;width:${width}px;height:${height}px;overflow:hidden;background:#080c13}
 .base{position:absolute;inset:0;width:100%;height:100%;object-fit:${crop ? 'cover' : 'contain'};object-position:${crop ? `${framing.x}% ${framing.y}%` : 'center'};z-index:1}
 .base.presenter-pip{${pipPosCss};width:${pipSize}%;height:auto;aspect-ratio:${pipShape === 'circle' ? '1 / 1' : portrait ? '3 / 4' : '16 / 10'};object-fit:cover;object-position:${framing.x}% ${framing.y}%;border-radius:${pipShape === 'circle' ? '50%' : `${Math.round(width * .02)}px`};border:3px solid rgba(108,229,255,.55);box-shadow:0 16px 42px rgba(0,0,0,.55);z-index:4}
 #slide-layer,#overlay-layer,#caption-layer{position:absolute;inset:0;pointer-events:none}#slide-layer{z-index:1}#overlay-layer{z-index:2}#caption-layer{z-index:5}.caption,.graphic,.talk-slide{visibility:hidden;opacity:0}
@@ -214,11 +232,40 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
 .ts-steps{position:relative}.ts-rail{position:absolute;pointer-events:none;fill:none;stroke:#6ce5ff;stroke-width:4;stroke-linecap:round;opacity:.7}.ts-rail.is-v{left:30px;top:24px;width:24px;height:calc(100% - 48px)}.ts-rail.is-h{left:40px;top:44px;width:calc(100% - 80px);height:24px}.ts-steps-list{position:relative;display:grid;gap:18px;grid-template-columns:${portrait ? '1fr' : 'repeat(auto-fit,minmax(0,1fr))'}}.ts-step{display:flex;flex-direction:${portrait ? 'row' : 'column'};align-items:${portrait ? 'center' : 'flex-start'};gap:16px;padding:18px 20px;border-radius:18px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.1)}.ts-step-num{flex:none;display:grid;place-items:center;width:48px;height:48px;border-radius:50%;background:#0f2433;border:2px solid #6ce5ff;color:#d9ff69;font-size:21px;font-weight:900}.ts-step strong{font-size:${portrait ? 30 : 25}px}.ts-step p{margin:4px 0 0;font-size:${portrait ? 24 : 20}px;color:rgba(220,235,248,.76)}
 .ts-quote{display:flex;align-items:stretch;gap:22px}.ts-quote-bar{flex:none;width:9px;border-radius:999px;background:linear-gradient(180deg,#d9ff69,#6ce5ff);transform-origin:top center}.ts-quote-text{margin:0;font-size:${portrait ? 56 : 46}px;line-height:1.34;font-weight:820;color:#f6fbff;text-wrap:balance}
 
-.caption{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-end;padding:0 ${margin.right}% ${margin.bottom}% ${margin.left}%;font-size:${size}px;line-height:1.4;font-weight:800;text-align:center;text-shadow:0 2px 6px #000,0 0 12px #000}.caption.top{align-items:flex-start;padding:${margin.top}% ${margin.right}% 0 ${margin.left}%}.caption p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.caption span{display:inline}.caption .unrevealed{visibility:hidden}.caption .active{color:#d9ff69}.effect-box .active{background:#253b2be6;border-radius:.15em;box-shadow:0 0 0 .08em #253b2be6}.effect-scale .active{display:inline-block;transform:scale(1.08)}
-#stage.presenter-mode .caption{padding-bottom:${portrait ? '6%' : '4%'};font-size:${Math.round(size * 0.8)}px}
+/* Presenter theme overrides: obsidian & warm whiteboard */
+#stage.presenter-theme-obsidian .talk-slide{background:radial-gradient(circle at 80% 18%,rgba(217,255,105,.12),transparent 34%),#0b0c10}
+#stage.presenter-theme-obsidian .ts-card{background:linear-gradient(180deg,#161820,#101116);border-color:rgba(255,255,255,.1)}
+#stage.presenter-theme-obsidian .ts-kicker{background:rgba(217,255,105,.12);border-color:rgba(217,255,105,.38);color:#e2ff8c}
+#stage.presenter-theme-obsidian .ts-dot,#stage.presenter-theme-obsidian .ts-rule{background:#d9ff69}
+#stage.presenter-theme-obsidian .base.presenter-pip{border-color:rgba(217,255,105,.65)}
+#stage.presenter-theme-whiteboard .talk-slide{background:radial-gradient(circle at 82% 18%,rgba(47,122,87,.09),transparent 34%),#f6f1e4;color:#1d2621}
+#stage.presenter-theme-whiteboard .ts-grid{opacity:.42;background-image:radial-gradient(rgba(42,58,48,.16) 1.5px,transparent 1.5px)}
+#stage.presenter-theme-whiteboard .ts-card{background:#fffdf7;border:2px solid rgba(47,122,87,.35);box-shadow:12px 14px 0 rgba(42,58,48,.11)}
+#stage.presenter-theme-whiteboard .ts-meta{color:rgba(30,37,32,.48);border-bottom-color:rgba(30,37,32,.1)}
+#stage.presenter-theme-whiteboard .ts-kicker{background:rgba(47,122,87,.12);border-color:rgba(47,122,87,.4);color:#20573d}
+#stage.presenter-theme-whiteboard .ts-dot{background:#2f7a57}
+#stage.presenter-theme-whiteboard .ts-hero,#stage.presenter-theme-whiteboard .ts-head,#stage.presenter-theme-whiteboard .ts-quote-text,#stage.presenter-theme-whiteboard .ts-bullet,#stage.presenter-theme-whiteboard .ts-cmp-card p,#stage.presenter-theme-whiteboard .ts-step strong{color:#1d2621}
+#stage.presenter-theme-whiteboard .ts-sub,#stage.presenter-theme-whiteboard .ts-step p{color:rgba(30,37,32,.72)}
+#stage.presenter-theme-whiteboard .ts-rule{background:linear-gradient(90deg,#2f7a57,#e06238)}
+#stage.presenter-theme-whiteboard .ts-stat-val{color:#2f7a57}#stage.presenter-theme-whiteboard .ts-stat-unit{color:#d9532f}
+#stage.presenter-theme-whiteboard .ts-bullet,#stage.presenter-theme-whiteboard .ts-cmp-card,#stage.presenter-theme-whiteboard .ts-step{background:#f8f4ea;border-color:rgba(47,122,87,.22)}
+#stage.presenter-theme-whiteboard .ts-cmp-card.is-accent{background:rgba(47,122,87,.1);border-color:rgba(47,122,87,.45)}
+#stage.presenter-theme-whiteboard .ts-cmp-card b,#stage.presenter-theme-whiteboard .ts-idx{color:#20573d;background:rgba(47,122,87,.14)}
+#stage.presenter-theme-whiteboard .ts-cmp-card b{background:none}
+#stage.presenter-theme-whiteboard .ts-rail{stroke:#2f7a57}#stage.presenter-theme-whiteboard .ts-step-num{background:#fffdf7;border-color:#2f7a57;color:#20573d}
+#stage.presenter-theme-whiteboard .ts-quote-bar{background:linear-gradient(180deg,#2f7a57,#e06238)}
+#stage.presenter-theme-whiteboard .base.presenter-pip{border-color:#2f7a57;box-shadow:8px 10px 0 rgba(42,58,48,.16)}
+#stage.presenter-theme-whiteboard .talk-progress{background:rgba(30,37,32,.1)}#stage.presenter-theme-whiteboard .talk-progress span{background:#2f7a57}
+#stage.presenter-theme-whiteboard .caption{color:#1d2621;text-shadow:0 2px 0 rgba(255,253,247,.96),0 0 16px rgba(255,253,247,.96)}
+#stage.presenter-theme-whiteboard .caption .active{color:#d9532f}
+
+.caption{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-end;padding:0 ${margin.right}% ${margin.bottom}% ${margin.left}%;font-size:${size}px;line-height:1.4;font-weight:800;text-align:center;text-shadow:0 2px 6px #000,0 0 12px #000}.caption.lower-middle{align-items:flex-end;padding:0 ${margin.right}% ${portrait ? 24 : 16}% ${margin.left}%}.caption.center{align-items:center;padding:0 ${margin.right}% 0 ${margin.left}%}.caption.top{align-items:flex-start;padding:${margin.top}% ${margin.right}% 0 ${margin.left}%}.caption p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.caption span{display:inline}.caption .unrevealed{visibility:hidden}.caption .active{color:#d9ff69}.effect-box .active{background:#253b2be6;border-radius:.15em;box-shadow:0 0 0 .08em #253b2be6}.effect-scale .active{display:inline-block;transform:scale(1.08)}
+#stage.presenter-mode .caption.bottom{padding-bottom:${portrait ? '6%' : '4%'};font-size:${Math.round(size * 0.8)}px}
+#stage.presenter-mode .caption.lower-middle{padding-bottom:${portrait ? '20%' : '13%'};font-size:${Math.round(size * 0.8)}px}
+#stage.presenter-mode .caption.center,#stage.presenter-mode .caption.top{font-size:${Math.round(size * 0.8)}px}
 .media-overlay,.graphic{position:absolute}.media-overlay{object-fit:contain;background:#101113}.cover{inset:0;width:100%;height:100%}.pip{width:40%;height:30%;border-radius:${Math.round(width * .015)}px;overflow:hidden;box-shadow:0 8px 32px #0005}.top-right.pip{top:15%;right:5%}.top-left.pip{top:15%;left:5%}.bottom-right.pip{bottom:18%;right:5%}.bottom-left.pip{bottom:18%;left:5%}.graphic{display:grid;place-items:center;padding:5%;text-align:center}.graphic p{position:relative;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:${Math.round(width * .037)}px;line-height:1.5;font-weight:750}.graphic.cover p{max-width:78%;font-size:${Math.round(width * .055)}px}.callout{background:#141c20ed;color:#d9ff69;border:2px solid #d9ff6960}.whiteboard{background:#fff9ed;color:#26302a}.sketch{position:absolute;inset:5%;width:90%;height:90%;fill:none;stroke:#345c42;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.whiteboard p{padding-bottom:8%}
 </style><script src="./gsap.min.js"></script><script>window.__timelines={};</script></head><body>
-<main id="stage" class="${presenter ? `presenter-mode presenter-${escapeHtml(pipCorner)} presenter-${escapeHtml(pipShape)}` : ''}" data-composition-id="talk-root" data-start="0" data-duration="${sec(durationMs)}" data-width="${width}" data-height="${height}">
+<main id="stage" class="${presenter ? `presenter-mode presenter-${escapeHtml(pipCorner)} presenter-${escapeHtml(pipShape)} presenter-theme-${escapeHtml(pipTheme)}` : ''}" data-composition-id="talk-root" data-start="0" data-duration="${sec(durationMs)}" data-width="${width}" data-height="${height}">
 ${presenter ? `<div id="slide-layer" data-composition-id="talk-slides" data-start="0" data-track-index="1">${slidesMarkup}</div><div class="talk-progress"><span data-talk-progress="1"></span></div>` : ''}
 ${base}
 <div id="overlay-layer" data-composition-id="talk-overlays" data-start="0" data-track-index="2">${overlays.join('\n')}</div>

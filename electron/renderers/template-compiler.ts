@@ -12,10 +12,12 @@ import {
   type PackagingTemplateDefinition
 } from '../../shared/templates.js';
 import { assertResolvedPlan, type PreparedComposition } from './renderer.js';
+import { defaultResolvedVideoFont, type ResolvedVideoFont } from '../../shared/fonts.js';
 
 const require = createRequire(import.meta.url);
 
 export type AssetPathResolver = (assetId: string) => Promise<string> | string;
+export type FontResolver = (fontId?: string) => ResolvedVideoFont;
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, character => ({
@@ -177,7 +179,7 @@ function kineticMarkup(
   template: PackagingTemplateDefinition
 ): string {
   const portrait = plan.canvas.height > plan.canvas.width;
-  if (template.id === 'knowledge-slides') {
+  if (template.id === 'knowledge-slides' || scene.visual.slide) {
     const slide = scene.visual.slide ?? deriveKnowledgeSlide(scene.script, {
       index,
       totalScenes,
@@ -218,7 +220,12 @@ function chromeMarkup(plan: EditPlan, template: PackagingTemplateDefinition, dur
   return parts.join('\n');
 }
 
-function compositionCss(plan: EditPlan, template: PackagingTemplateDefinition): string {
+function compositionCss(
+  plan: EditPlan,
+  template: PackagingTemplateDefinition,
+  font: ResolvedVideoFont,
+  fontAssetRel?: string
+): string {
   const portrait = plan.canvas.height > plan.canvas.width;
   const square = plan.canvas.height === plan.canvas.width;
   const accent = template.accent;
@@ -232,14 +239,18 @@ function compositionCss(plan: EditPlan, template: PackagingTemplateDefinition): 
   const captionScale = plan.template.captionSize === 'compact' ? 0.82 : plan.template.captionSize === 'large' ? 1.22 : 1;
   const baseCaptionPx = Math.round((portrait ? 66 : 52) * captionScale);
   const slideCaptionPx = Math.round((portrait ? 48 : 38) * captionScale);
+  const fontFaceCss = fontAssetRel
+    ? `@font-face{font-family:"VoxVideoFont";src:url("./${escapeHtml(fontAssetRel)}") format("${font.fontFormat ?? 'truetype'}");font-weight:100 900;font-display:block}`
+    : '';
   return `
-    @font-face{font-family:VoxSans;src:local("Microsoft YaHei UI"),local("Noto Sans CJK SC");font-display:swap}
+    ${fontFaceCss}
     :root{--accent:${accent};--surface:${surface}}
     *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:${escapeHtml(surface)}}
-    body{font-family:VoxSans,"Segoe UI",sans-serif;color:${template.id === 'paper-whiteboard' ? '#1e2520' : '#fff'}}
+    body{font-family:${font.cssFontFamily};color:${template.id === 'paper-whiteboard' ? '#1e2520' : '#fff'}}
     #stage{position:relative;width:${plan.canvas.width}px;height:${plan.canvas.height}px;overflow:hidden;background:${escapeHtml(surface)}}
     #stage>.clip,#stage>[data-composition-id]{position:absolute;inset:0}
     .visual{width:100%;height:100%;object-fit:cover;transform-origin:center center}
+    .visual[data-motion]{will-change:transform}
     .visual.contain{object-fit:contain}
     #stage.tpl-info-showcase .visual,#stage.tpl-knowledge-slides .visual,#stage.tpl-paper-whiteboard .visual{inset:${mediaInset};width:calc(100% - ${mediaInset === '0' ? '0px' : portrait ? '88px' : '144px'});height:calc(100% - ${mediaInset === '0' ? '0px' : portrait ? '370px' : '210px'});border-radius:${mediaRadius};border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 70px rgba(0,0,0,.48)}
     #stage.tpl-knowledge-slides .visual,#stage.tpl-paper-whiteboard .visual{width:calc(100% - ${portrait ? '96px' : '160px'});height:calc(100% - ${portrait ? '380px' : '220px'})}
@@ -327,6 +338,25 @@ function compositionCss(plan: EditPlan, template: PackagingTemplateDefinition): 
     .quote-bar{flex:none;width:10px;border-radius:999px;background:linear-gradient(180deg,#d9ff69,#6ce5ff);transform-origin:top center}
     .quote-text{margin:0;font-size:${portrait ? 64 : 54}px;line-height:1.34;font-weight:820;color:#f6fbff;text-wrap:balance}
 
+    /* Warm paper styling when a structured slide card is used in Paper Whiteboard */
+    #stage.tpl-paper-whiteboard .slide-deck{background:radial-gradient(circle at 80% 18%,rgba(47,122,87,.09),transparent 36%),#f6f1e4;color:#1d2621}
+    #stage.tpl-paper-whiteboard .slide-deck .kinetic-grid{opacity:.42;background-image:radial-gradient(rgba(42,58,48,.16) 1.5px,transparent 1.5px)}
+    #stage.tpl-paper-whiteboard .slide-surface{background:#fffdf7;border:2px solid rgba(47,122,87,.35);box-shadow:12px 14px 0 rgba(42,58,48,.11)}
+    #stage.tpl-paper-whiteboard .slide-meta{color:rgba(30,37,32,.48);border-bottom-color:rgba(30,37,32,.1)}
+    #stage.tpl-paper-whiteboard .slide-kicker{background:rgba(47,122,87,.12);border-color:rgba(47,122,87,.4);color:#20573d}
+    #stage.tpl-paper-whiteboard .kicker-dot{background:#2f7a57}
+    #stage.tpl-paper-whiteboard .slide-hero,#stage.tpl-paper-whiteboard .slide-heading,#stage.tpl-paper-whiteboard .quote-text,#stage.tpl-paper-whiteboard .bullet-copy,#stage.tpl-paper-whiteboard .compare-detail,#stage.tpl-paper-whiteboard .step-body strong{color:#1d2621}
+    #stage.tpl-paper-whiteboard .slide-sub,#stage.tpl-paper-whiteboard .step-body p{color:rgba(30,37,32,.72)}
+    #stage.tpl-paper-whiteboard .slide-mark{background:linear-gradient(180deg,transparent 56%,rgba(224,98,56,.24) 56%);color:#20573d}
+    #stage.tpl-paper-whiteboard .slide-rule,#stage.tpl-paper-whiteboard .quote-bar{background:linear-gradient(90deg,#2f7a57,#e06238)}
+    #stage.tpl-paper-whiteboard .stat-value{color:#2f7a57}#stage.tpl-paper-whiteboard .stat-unit{color:#d9532f}
+    #stage.tpl-paper-whiteboard .bullet-card,#stage.tpl-paper-whiteboard .compare-card,#stage.tpl-paper-whiteboard .step-node,#stage.tpl-paper-whiteboard .slide-tag{background:#f8f4ea;border-color:rgba(47,122,87,.22);color:#1d2621}
+    #stage.tpl-paper-whiteboard .compare-card.is-right{background:rgba(47,122,87,.1);border-color:rgba(47,122,87,.45)}
+    #stage.tpl-paper-whiteboard .compare-label,#stage.tpl-paper-whiteboard .bullet-index{color:#20573d}
+    #stage.tpl-paper-whiteboard .bullet-index{background:rgba(47,122,87,.14)}
+    #stage.tpl-paper-whiteboard .steps-rail{stroke:#2f7a57}#stage.tpl-paper-whiteboard .step-circle{background:#fffdf7;border-color:#2f7a57;color:#20573d}
+    #stage.tpl-paper-whiteboard .compare-vs{background:#fffdf7;border-color:rgba(47,122,87,.4);color:#20573d}
+
     /* Packaging chrome (progress bar, corner badge, opening hook banner) */
     .chrome-progress{position:absolute;left:0;right:0;height:${portrait ? 7 : 5}px;background:rgba(255,255,255,.12);overflow:hidden}
     .chrome-progress.pos-top{top:0}.chrome-progress.pos-bottom{bottom:0}
@@ -342,10 +372,12 @@ function compositionCss(plan: EditPlan, template: PackagingTemplateDefinition): 
     .caption span{display:inline-block}.caption span.active{color:var(--accent);transform:scale(1.09)}
     .caption.brand-minimal{align-items:center;padding-bottom:0;font-weight:650;letter-spacing:.02em}.caption.info-card{justify-content:flex-start;text-align:left}.caption.commerce-bold span.active{color:#ffe26d}
     .caption.pos-bottom{align-items:flex-end;padding-top:0;padding-bottom:${portrait ? 190 : 92}px}
+    .caption.pos-lower-middle{align-items:flex-end;padding-top:0;padding-bottom:${portrait ? 440 : 185}px}
     .caption.pos-center{align-items:center;padding-top:0;padding-bottom:0}
     .caption.pos-top{align-items:flex-start;padding-top:${portrait ? 136 : 86}px;padding-bottom:0}
     #stage.tpl-knowledge-slides .caption{font-size:${slideCaptionPx}px;font-weight:750;justify-content:center;text-align:center}
     #stage.tpl-knowledge-slides .caption.pos-bottom{padding-bottom:${portrait ? 124 : 56}px}
+    #stage.tpl-knowledge-slides .caption.pos-lower-middle{padding-bottom:${portrait ? 340 : 140}px}
     #stage.tpl-paper-whiteboard .caption{color:#1d2621;text-shadow:0 2px 0 rgba(255,253,247,.96),0 0 16px rgba(255,253,247,.96)}
     #stage.tpl-paper-whiteboard .caption span.active{color:#d9532f}
     @media(prefers-reduced-motion:reduce){.caption span.active{transform:none}}
@@ -358,20 +390,31 @@ export async function compileFixedTemplate(
   resolveAsset: AssetPathResolver = assetId => {
     if (assetId === 'source-video' && plan.input.sourceVideoPath) return plan.input.sourceVideoPath;
     throw new Error(`无法解析素材 ${assetId}`);
-  }
+  },
+  resolveFont: FontResolver = defaultResolvedVideoFont
 ): Promise<PreparedComposition> {
   assertResolvedPlan(plan);
   const template = resolvePackagingTemplate(plan.template.id, plan.template.captionStyle);
+  const font = resolveFont(plan.template.fontId);
   const rate = plan.output.playbackRate;
   const assetsDir = path.join(workspace, 'assets');
   await mkdir(assetsDir, { recursive: true });
+
+  let fontAssetRel: string | undefined;
+  const fontCopyTasks: Promise<unknown>[] = [];
+  if (font.fontFilePath) {
+    const ext = safeExtension(font.fontFilePath);
+    fontAssetRel = `assets/video-font${ext}`;
+    fontCopyTasks.push(copyFile(font.fontFilePath, path.join(workspace, fontAssetRel)));
+  }
 
   const runtimeSource = require.resolve('@hyperframes/core/runtime');
   const gsapSource = require.resolve('gsap/dist/gsap.min.js');
   await Promise.all([
     readFile(runtimeSource, 'utf8').then(runtime => writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), patchRuntimeDuration(runtime))),
     copyFile(gsapSource, path.join(workspace, 'gsap.min.js')),
-    copyFile(plan.narration.audioPath, path.join(assetsDir, `narration${safeExtension(plan.narration.audioPath)}`))
+    copyFile(plan.narration.audioPath, path.join(assetsDir, `narration${safeExtension(plan.narration.audioPath)}`)),
+    ...fontCopyTasks
   ]);
 
   const copied = new Map<string, string>();
@@ -418,7 +461,7 @@ export async function compileFixedTemplate(
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:">
-<style>${compositionCss(plan, template)}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
+<style>${compositionCss(plan, template, font, fontAssetRel)}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
 <body><main id="stage" class="tpl-${escapeHtml(template.id)}" data-template="${escapeHtml(template.id)}" data-composition-id="voxweave-root" data-start="0" data-duration="${durationSeconds}" data-width="${plan.canvas.width}" data-height="${plan.canvas.height}">
 ${visuals.join('\n')}
 <div id="kinetic-layer" data-composition-id="voxweave-kinetics" data-start="0" data-track-index="2">${kinetics.join('\n')}</div>
@@ -428,11 +471,12 @@ ${visuals.join('\n')}
 <audio id="narration" class="clip" src="./assets/${narrationName}" preload="auto" data-start="0" data-duration="${durationSeconds}" data-track-index="5"></audio>
 </main><script>
 function timedLayer(selector,duration){const tl=gsap.timeline({paused:true});for(const el of document.querySelectorAll(selector)){const start=Number(el.dataset.animateStart);const length=Number(el.dataset.animateDuration);tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);const reveals=el.querySelectorAll("[data-reveal]");for(const item of reveals){const order=Number(item.dataset.reveal)||0;const offset=Math.min(length*0.35,order*0.09);const dur=Math.max(0.16,Math.min(0.42,length*0.32));tl.fromTo(item,{autoAlpha:0,y:20},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},start+offset)}const stepItems=el.querySelectorAll("[data-step-reveal]");if(stepItems.length){const span=Math.max(0.2,length*0.58);const stepGap=stepItems.length>1?Math.min(0.48,span/stepItems.length):0;const dur=Math.max(0.18,Math.min(0.4,length*0.28));stepItems.forEach((item,idx)=>{const at=start+0.12+idx*stepGap;tl.fromTo(item,{autoAlpha:0,y:22,scale:.98},{autoAlpha:1,y:0,scale:1,duration:dur,ease:"power2.out",immediateRender:false},Math.min(start+Math.max(0,length-dur),at))})}for(const bar of el.querySelectorAll("[data-grow-x]")){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const bar of el.querySelectorAll("[data-grow-y]")){tl.fromTo(bar,{scaleY:0},{scaleY:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const path of el.querySelectorAll(".slide-draw")){tl.fromTo(path,{strokeDasharray:1,strokeDashoffset:1},{strokeDashoffset:0,duration:Math.min(0.75,length*0.5),ease:"power2.out",immediateRender:false},start+0.14)}tl.set(el,{autoAlpha:0},start+length)}tl.set({}, {}, duration);return tl}
-function chromeTimeline(duration){const tl=gsap.timeline({paused:true});const bar=document.querySelector("[data-progress-bar]");if(bar){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:duration,ease:"none"},0)}for(const badge of document.querySelectorAll("[data-chrome-in]")){tl.fromTo(badge,{autoAlpha:0,y:-10},{autoAlpha:1,y:0,duration:Math.min(0.4,duration*0.2)},0.05)}for(const hook of document.querySelectorAll("[data-hook-duration]")){const hDur=Math.min(duration,Number(hook.dataset.hookDuration)||2.8);const enter=Math.min(0.36,hDur*0.25);const exit=Math.min(0.3,hDur*0.2);tl.set(hook,{autoAlpha:0,y:-24},0);tl.to(hook,{autoAlpha:1,y:0,duration:enter,ease:"power2.out"},0.06);tl.to(hook,{autoAlpha:0,y:-16,duration:exit,ease:"power2.in"},Math.max(enter+0.08,hDur-exit))}for(const clip of document.querySelectorAll(".visual[data-motion]")){const start=Number(clip.dataset.start)||0;const dur=Number(clip.dataset.duration)||0;const kind=clip.dataset.motion;if(dur<=0.05)continue;if(kind==="slow-zoom-in")tl.fromTo(clip,{scale:1},{scale:1.06,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="slow-zoom-out")tl.fromTo(clip,{scale:1.06},{scale:1,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="pan-left")tl.fromTo(clip,{scale:1.06,xPercent:2},{scale:1.06,xPercent:-2,duration:dur,ease:"none",immediateRender:false},start);else if(kind==="pan-right")tl.fromTo(clip,{scale:1.06,xPercent:-2},{scale:1.06,xPercent:2,duration:dur,ease:"none",immediateRender:false},start)}tl.set({}, {}, duration);return tl}
+function chromeTimeline(duration){const tl=gsap.timeline({paused:true});const bar=document.querySelector("[data-progress-bar]");if(bar){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:duration,ease:"none"},0)}for(const badge of document.querySelectorAll("[data-chrome-in]")){tl.fromTo(badge,{autoAlpha:0,y:-10},{autoAlpha:1,y:0,duration:Math.min(0.4,duration*0.2)},0.05)}for(const hook of document.querySelectorAll("[data-hook-duration]")){const hDur=Math.min(duration,Number(hook.dataset.hookDuration)||2.8);const enter=Math.min(0.36,hDur*0.25);const exit=Math.min(0.3,hDur*0.2);tl.set(hook,{autoAlpha:0,y:-24},0);tl.to(hook,{autoAlpha:1,y:0,duration:enter,ease:"power2.out"},0.06);tl.to(hook,{autoAlpha:0,y:-16,duration:exit,ease:"power2.in"},Math.max(enter+0.08,hDur-exit))}tl.set({}, {}, duration);return tl}
+function rootTimeline(duration){const tl=gsap.timeline({paused:true});for(const clip of document.querySelectorAll(".visual[data-motion]")){const start=Number(clip.dataset.start)||0;const dur=Number(clip.dataset.duration)||0;const kind=clip.dataset.motion;if(dur<=0.05)continue;const imm=start<=0.01;if(kind==="slow-zoom-in")tl.fromTo(clip,{scale:1,xPercent:0},{scale:1.18,xPercent:0,duration:dur,ease:"none",immediateRender:imm},start);else if(kind==="slow-zoom-out")tl.fromTo(clip,{scale:1.18,xPercent:0},{scale:1,xPercent:0,duration:dur,ease:"none",immediateRender:imm},start);else if(kind==="pan-left")tl.fromTo(clip,{scale:1.18,xPercent:5},{scale:1.18,xPercent:-5,duration:dur,ease:"none",immediateRender:imm},start);else if(kind==="pan-right")tl.fromTo(clip,{scale:1.18,xPercent:-5},{scale:1.18,xPercent:5,duration:dur,ease:"none",immediateRender:imm},start)}tl.set({}, {}, duration);return tl}
 window.__timelines["voxweave-kinetics"]=timedLayer("#kinetic-layer>[data-animate-start]",${durationSeconds});
 window.__timelines["voxweave-chrome"]=chromeTimeline(${durationSeconds});
 window.__timelines["voxweave-captions"]=timedLayer("#caption-layer>[data-animate-start]",${durationSeconds});
-const tl=gsap.timeline({paused:true});tl.set({}, {}, ${durationSeconds});window.__timelines["voxweave-root"]=tl;</script>
+window.__timelines["voxweave-root"]=rootTimeline(${durationSeconds});</script>
 <script src="./hyperframe.runtime.iife.js"></script></body></html>`;
   const entryPath = path.join(workspace, 'index.html');
   await writeFile(entryPath, html, 'utf8');

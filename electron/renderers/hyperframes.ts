@@ -1,6 +1,6 @@
 import type { EditPlan } from '../../shared/edit-plan.js';
 import type { VideoRenderer, PreparedComposition, RenderProgressHandler, RenderRequest, RenderResult } from './renderer.js';
-import { compileFixedTemplate, type AssetPathResolver } from './template-compiler.js';
+import { compileFixedTemplate, type AssetPathResolver, type FontResolver } from './template-compiler.js';
 import { spawn, execFile } from 'node:child_process';
 import { access, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -12,7 +12,11 @@ export interface RendererTools { chromePath: string; ffmpegPath: string; ffprobe
 
 export class HyperframesPreviewRenderer implements VideoRenderer {
   private readonly jobs = new Map<string, AbortController>();
-  constructor(private readonly resolveAsset?: AssetPathResolver, private readonly tools?: RendererTools) {}
+  constructor(
+    private readonly resolveAsset?: AssetPathResolver,
+    private readonly tools?: RendererTools,
+    private readonly resolveFont?: FontResolver
+  ) {}
 
   async prepareAudio(plan: EditPlan, workspace: string): Promise<string> {
     if (this.tools && plan.narration.audioPath && plan.narration.durationMs) {
@@ -39,7 +43,7 @@ export class HyperframesPreviewRenderer implements VideoRenderer {
 
   async prepare(plan: EditPlan, workspace: string): Promise<PreparedComposition> {
     const audioPath = await this.prepareAudio(plan, workspace);
-    return compileFixedTemplate({ ...plan, narration: { ...plan.narration, audioPath } }, workspace, this.resolveAsset);
+    return compileFixedTemplate({ ...plan, narration: { ...plan.narration, audioPath } }, workspace, this.resolveAsset, this.resolveFont);
   }
 
   async render(request: RenderRequest, onProgress: RenderProgressHandler): Promise<RenderResult> {

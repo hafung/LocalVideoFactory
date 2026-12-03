@@ -5,25 +5,30 @@ import { OnlineSourceSettings } from './OnlineMedia';
 import { ModelProgress } from './ModelProgress';
 import { Modal } from './Modal';
 import { ScenePicker } from './ScenePicker';
+import { SlideEditorModal } from './SlideEditorModal';
+import { patchHyperframesPlayer } from './fix-player-icon';
 import { PublishPanel } from './PublishPanel';
 import type { HyperframesPlayer } from '@hyperframes/player';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, Bookmark, Check, ChevronDown, Download, Film, Folder, FolderOpen, FolderPlus, Image,
-  Play, Plus, RefreshCw, Settings2, Sparkles, Square, Trash2, Upload, Video, WandSparkles, X
+  Pencil, Play, Plus, RefreshCw, Settings2, Sparkles, Square, Trash2, Upload, Video, WandSparkles, X
 } from 'lucide-react';
 import { estimateDuration } from '../shared/markup';
 import type { EditPlan, CaptionCue } from '../shared/edit-plan';
 import {
+  deriveKnowledgeSlide,
   PACKAGING_TEMPLATES,
   resolvePackagingTemplate,
   type CaptionPosition,
   type CaptionSize,
   type CreationPreset,
+  type KnowledgeSlide,
   type KnowledgeSlideLayout,
   type PackagingTemplateId
 } from '../shared/templates';
 import type { AssetGroup, AssetGroupMode, MediaAsset, MediaSourcePolicy } from '../shared/library';
+import type { VideoFontItem } from '../shared/fonts';
 import type { SceneChoice } from '../shared/scene-candidates';
 import type {
   CompositionProgressEvent, EngineStatus, ExportProgress, ExternalLlmStatus,
@@ -91,9 +96,10 @@ const slideLayoutLabels: Record<KnowledgeSlideLayout, string> = {
 
 export type WorkspaceDialog = 'settings' | 'library' | 'audio' | 'online' | 'projects';
 
-export function App({ active, dialog, openDialog, assets, assetGroups = [], refreshAssets }: {
+export function App({ active, dialog, openDialog, assets, assetGroups = [], refreshAssets, fonts = [], refreshFonts }: {
   active: boolean; dialog?: WorkspaceDialog; openDialog: (dialog?: WorkspaceDialog) => void;
   assets: MediaAsset[]; assetGroups?: AssetGroup[]; refreshAssets: () => Promise<void>;
+  fonts?: VideoFontItem[]; refreshFonts?: () => Promise<void>;
 }) {
   const [script, setScript] = useState('产品很好，却一直卖不出去？问题也许不在产品，而在表达。让帧舟把文案、旁白和画面编成一条完整视频。');
   const [voiceId, setVoiceId] = useState('vivian');
@@ -118,6 +124,10 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const [captionHighlight, setCaptionHighlight] = useState<NonNullable<GenerateCompositionRequest['captionHighlight']>>('word');
   const [captionPosition, setCaptionPosition] = useState<CaptionPosition>('bottom');
   const [captionSize, setCaptionSize] = useState<CaptionSize>('standard');
+  const [fontId, setFontId] = useState('default');
+  const [fontBusyId, setFontBusyId] = useState<string>();
+  const [fontError, setFontError] = useState('');
+  const [fontNotice, setFontNotice] = useState('');
   const [captionBusy, setCaptionBusy] = useState(false);
   const [captionEditor, setCaptionEditor] = useState(false);
   const [captionEdits, setCaptionEdits] = useState<Record<string, string>>({});
@@ -217,6 +227,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const [previewError, setPreviewError] = useState<string>();
   const [replacingScene, setReplacingScene] = useState<string>();
   const [candidateSceneId, setCandidateSceneId] = useState<string>();
+  const [editingSlideSceneId, setEditingSlideSceneId] = useState<string>();
   const playerRef = useRef<HyperframesPlayer>(null);
   const finishedExport = useRef<string | undefined>(undefined);
 
@@ -341,6 +352,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       setCaptionHighlight(last.plan.template.captionHighlight ?? 'word');
       setCaptionPosition(last.plan.template.captionPosition ?? 'bottom');
       setCaptionSize(last.plan.template.captionSize ?? 'standard');
+      setFontId(last.plan.template.fontId ?? 'default');
       setSourceVideoPath(last.plan.input.sourceVideoPath); setVoiceId(last.plan.narration.voiceId);
       if (last.plan.input.mediaSourcePolicy) setMediaSourcePolicy(last.plan.input.mediaSourcePolicy);
       setAssetGroupId(last.plan.input.assetGroupId ?? '');
@@ -363,17 +375,11 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
-    // The player package draws an asymmetric play glyph; keep its controls and center the icon.
-    const playIcon = player.shadowRoot?.querySelector<SVGSVGElement>('.hfp-play-btn .hfp-ico-play svg');
-    playIcon?.setAttribute('viewBox', '0 0 24 24');
-    playIcon?.querySelector('path')?.setAttribute('d', 'M7 4.5a1.5 1.5 0 0 1 2.3-1.27l11.25 7.5a1.5 1.5 0 0 1 0 2.54l-11.25 7.5A1.5 1.5 0 0 1 7 19.5v-15Z');
-    const speedStyle = document.createElement('style');
-    speedStyle.textContent = '.hfp-speed-wrap{display:none}';
-    player.shadowRoot?.appendChild(speedStyle);
+    const cleanupPatch = patchHyperframesPlayer(player, true);
     const ready = () => { player.playbackRate = 1; setPreviewError(undefined); };
     const failed = (event: Event) => setPreviewError((event as CustomEvent<{ message?: string }>).detail?.message ?? '预览加载失败');
     player.addEventListener('ready', ready); player.addEventListener('error', failed);
-    return () => { player.removeEventListener('ready', ready); player.removeEventListener('error', failed); speedStyle.remove(); };
+    return () => { player.removeEventListener('ready', ready); player.removeEventListener('error', failed); cleanupPatch(); };
   }, [preview?.entryUrl]);
 
   const estimatedSeconds = useMemo(() => estimateDuration(script), [script]);
@@ -404,7 +410,8 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     templateId !== planTemplateId ||
     captionStyle !== plan.template.captionStyle ||
     captionPosition !== (plan.template.captionPosition ?? 'bottom') ||
-    captionSize !== (plan.template.captionSize ?? 'standard')
+    captionSize !== (plan.template.captionSize ?? 'standard') ||
+    fontId !== (plan.template.fontId ?? 'default')
   );
   const contentDirty = !plan || script.trim() !== plan.input.script ||
     voiceId !== plan.narration.voiceId || sourceVideoPath !== plan.input.sourceVideoPath ||
@@ -467,7 +474,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     }
     if (modelsBlocked) return;
     if (plan && preview && !compositionDirty && !audioDirty && templateDirty) {
-      await applyTemplate(templateId, captionStyle, captionPosition, captionSize);
+      await applyTemplate(templateId, captionStyle, captionPosition, captionSize, fontId);
       return;
     }
     if (plan && preview && !compositionDirty && audioDirty) { await applyAudio(); return; }
@@ -478,7 +485,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setProgress({ jobId: 'pending', phase: 'drafting', progress: 0.01, message: '正在创建本地工程…' });
     try {
       const result = await desktop.generateComposition({
-        script, voiceId, aspectRatio, templateId, captionStyle, captionHighlight, captionPosition, captionSize, sourceVideoPath,
+        script, voiceId, aspectRatio, templateId, captionStyle, captionHighlight, captionPosition, captionSize, fontId, sourceVideoPath,
         mediaSourcePolicy,
         assetGroupId: selectedGroup?.id,
         assetGroupMode: selectedGroup ? assetGroupMode : undefined,
@@ -501,7 +508,8 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     nextId: PackagingTemplateId,
     nextCaptionStyle?: GenerateCompositionRequest['captionStyle'],
     nextCaptionPosition: CaptionPosition = captionPosition,
-    nextCaptionSize: CaptionSize = captionSize
+    nextCaptionSize: CaptionSize = captionSize,
+    nextFontId: string = fontId
   ) {
     const next = resolvePackagingTemplate(nextId);
     const chosenCaption = nextCaptionStyle ?? next.defaultCaptionStyle;
@@ -509,6 +517,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setCaptionStyle(chosenCaption);
     setCaptionPosition(nextCaptionPosition);
     setCaptionSize(nextCaptionSize);
+    setFontId(nextFontId);
     setTemplateError('');
     if (!plan || !api()?.updateTemplate) return;
     setTemplateBusy(true);
@@ -517,7 +526,8 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         templateId: next.id,
         captionStyle: chosenCaption,
         captionPosition: nextCaptionPosition,
-        captionSize: nextCaptionSize
+        captionSize: nextCaptionSize,
+        fontId: nextFontId
       });
       setPlan(result.plan);
       setPreview(result.preview);
@@ -527,6 +537,55 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       setTemplateError(error instanceof Error ? error.message : String(error));
     } finally {
       setTemplateBusy(false);
+    }
+  }
+
+  async function downloadOflFont(id: string) {
+    const desktop = api();
+    if (!desktop?.downloadFont || fontBusyId) return;
+    setFontBusyId(id); setFontError(''); setFontNotice('');
+    try {
+      await desktop.downloadFont(id);
+      await refreshFonts?.();
+      setFontNotice('免费商用字体已安装，可在成片字体中直接选用。');
+    } catch (error) {
+      setFontError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFontBusyId(undefined);
+    }
+  }
+
+  async function importCustomFont() {
+    const desktop = api();
+    if (!desktop?.importFont || fontBusyId) return;
+    setFontBusyId('import'); setFontError(''); setFontNotice('');
+    try {
+      const imported = await desktop.importFont();
+      if (imported) {
+        await refreshFonts?.();
+        setFontId(imported.font.id);
+        setFontNotice(`已导入本地字体「${imported.font.name}」。`);
+      }
+    } catch (error) {
+      setFontError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFontBusyId(undefined);
+    }
+  }
+
+  async function removeFontItem(id: string) {
+    const desktop = api();
+    if (!desktop?.removeFont || fontBusyId) return;
+    setFontBusyId(id); setFontError(''); setFontNotice('');
+    try {
+      await desktop.removeFont(id);
+      await refreshFonts?.();
+      if (fontId === id) setFontId('default');
+      setFontNotice('字体已移除。');
+    } catch (error) {
+      setFontError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setFontBusyId(undefined);
     }
   }
 
@@ -543,6 +602,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setCaptionHighlight(preset.captionHighlight);
     setCaptionPosition(preset.captionPosition ?? 'bottom');
     setCaptionSize(preset.captionSize ?? 'standard');
+    setFontId(preset.fontId ?? 'default');
     setBgmAsset(preset.bgmAssetId && assets.some(asset => asset.id === preset.bgmAssetId) ? preset.bgmAssetId : '');
     setBgmVolume(preset.bgmVolume);
     setBgmDucking(preset.bgmDucking);
@@ -572,6 +632,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         captionHighlight,
         captionPosition,
         captionSize,
+        fontId,
         bgmAssetId: bgmAsset || undefined,
         bgmVolume,
         bgmDucking,
@@ -700,6 +761,21 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     }
   }
 
+  async function saveSceneSlide(sceneId: string, slide: KnowledgeSlide) {
+    if (!projectId || !api()?.updateScene) return;
+    setReplacingScene(sceneId);
+    try {
+      const result = await api()!.updateScene(projectId, sceneId, { slide });
+      setPlan(result.plan);
+      setPreview(result.preview);
+      setPreviewError(undefined);
+      setExportProgress(undefined);
+      setEditingSlideSceneId(undefined);
+    } finally {
+      setReplacingScene(undefined);
+    }
+  }
+
   function applyLoadedProject(loaded: { plan: EditPlan; preview?: Preview }) {
     setPlan(loaded.plan);
     setProjectId(loaded.plan.id);
@@ -710,6 +786,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setCaptionHighlight(loaded.plan.template.captionHighlight ?? 'word');
     setCaptionPosition(loaded.plan.template.captionPosition ?? 'bottom');
     setCaptionSize(loaded.plan.template.captionSize ?? 'standard');
+    setFontId(loaded.plan.template.fontId ?? 'default');
     setSourceVideoPath(loaded.plan.input.sourceVideoPath);
     setVoiceId(loaded.plan.narration.voiceId);
     if (loaded.plan.input.mediaSourcePolicy) setMediaSourcePolicy(loaded.plan.input.mediaSourcePolicy);
@@ -1169,12 +1246,35 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
             const next = event.target.value as CaptionPosition;
             setCaptionPosition(next);
             if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, next, captionSize);
-          }}><option value="bottom">底部安全区</option><option value="center">画面居中</option><option value="top">顶部安全区</option></select></label>
+          }}><option value="bottom">底部安全区</option><option value="lower-middle">中下（避开底部声明）</option><option value="center">画面居中</option><option value="top">顶部安全区</option></select></label>
           <label><span>字幕字号</span><select aria-label="字幕字号" disabled={working} value={captionSize} onChange={event => {
             const next = event.target.value as CaptionSize;
             setCaptionSize(next);
-            if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, captionPosition, next);
+            if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, captionPosition, next, fontId);
           }}><option value="compact">紧凑（小）</option><option value="standard">标准</option><option value="large">醒目（大）</option></select></label>
+          <label className="font-picker-field">
+            <span className="font-picker-head">成片字体 <button type="button" className="text-action" disabled={working} onClick={() => openDialog('settings')}>字体库</button></span>
+            <select aria-label="成片字体" disabled={working} value={fontId} onChange={event => {
+              const next = event.target.value;
+              setFontId(next);
+              if (plan && preview && !compositionDirty) void applyTemplate(templateId, captionStyle, captionPosition, captionSize, next);
+            }}>
+              <optgroup label="风格字族预设">
+                {fonts.filter(item => item.category === 'preset').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </optgroup>
+              {fonts.some(item => item.category === 'ofl' && item.installed) && (
+                <optgroup label="已下载免费商用字体">
+                  {fonts.filter(item => item.category === 'ofl' && item.installed).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </optgroup>
+              )}
+              {fonts.some(item => item.category === 'custom') && (
+                <optgroup label="本地自定义字体">
+                  {fonts.filter(item => item.category === 'custom').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </optgroup>
+              )}
+              {fonts.length === 0 && <option value="default">现代黑体（默认）</option>}
+            </select>
+          </label>
           <div className="media-pool-controls">
             <div className="media-pool-header">
               <b>素材池与来源</b>
@@ -1244,7 +1344,16 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         {plan && preview && <div className="preview-template-bar" aria-label="成片包装模板无损切换">
           <div className="preview-template-head">
             <span>包装模板</span>
-            {templateBusy && <small>正在切换预览…</small>}
+            <div className="preview-template-right">
+              {templateBusy && <small>正在切换…</small>}
+              <label className="preview-speed-inline" title="预览与导出同步使用相同倍速">
+                <span>倍速</span>
+                <select aria-label="成片倍速" value={playbackRate} disabled={working || !!replacingScene || compositionDirty} onChange={event => void applyAudio(Number(event.target.value))}>
+                  {[.25, .5, .75, 1, 1.1, 1.15, 1.25, 1.5, 2, 3, 4].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+                </select>
+                <small>{((preview.durationMs) / 1000).toFixed(1)}s</small>
+              </label>
+            </div>
           </div>
           <div className="template-pill-row">
             {PACKAGING_TEMPLATES.map(item => <button key={item.id} type="button"
@@ -1258,12 +1367,6 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           </div>
           {templateError && <p className="field-error" role="alert">{templateError}</p>}
         </div>}
-
-        {plan && preview && <label className="preview-speed">成片倍速
-          <select aria-label="成片倍速" value={playbackRate} disabled={working || !!replacingScene || compositionDirty} onChange={event => void applyAudio(Number(event.target.value))}>
-            {[.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
-          </select><small>预览及导出使用相同倍速 · 约 {((preview.durationMs) / 1000).toFixed(1)} 秒</small>
-        </label>}
         {plan?.warnings?.length ? <div className="candidate-message" role="status">{plan.warnings.map((warning, i) => <p key={i}>{warning}</p>)}</div> : null}
         {plan && preview && <div className="export-controls">
           <div className="caption-controls"><span>字幕高亮：{captionHighlight === 'phrase' ? '按短语' : captionHighlight === 'word' ? '按词' : '关闭'}</span>
@@ -1307,6 +1410,13 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
               (scene.visual.type === 'image' || scene.visual.sourceInMs === plan.scenes[index - 1].visual.sourceOutMs) ? ' · 延续上一画面' : ''}</small>{scene.visual.type === 'source' && scene.visual.sourceMatch && <small title={scene.visual.sourceMatch.reason}>选段依据：{scene.visual.sourceMatch.reason}</small>}</div>
             <div className="scene-card-actions">
               <button onClick={() => setCandidateSceneId(scene.id)} disabled={working || Boolean(replacingScene)}><RefreshCw size={13}/> 换画面</button>
+              <button
+                onClick={() => setEditingSlideSceneId(scene.id)}
+                disabled={working || Boolean(replacingScene)}
+                title={scene.visual.type === 'kinetic-text' ? '编辑本句的结构化图文卡片排版与内容' : '将本句切换为结构化图文卡片并编辑'}
+              >
+                <Pencil size={13}/> {scene.visual.type === 'kinetic-text' ? '编辑图文' : '改为图文卡'}
+              </button>
               {scene.visual.type !== 'kinetic-text' && <select aria-label="分镜运镜" className="scene-motion-select"
                 value={scene.visual.motion} disabled={working || Boolean(replacingScene)}
                 onChange={event => void updateSceneMotion(scene.id, event.target.value as EditPlan['scenes'][number]['visual']['motion'])}>
@@ -1338,6 +1448,28 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       playbackRate={compositionRate} onClose={() => setCandidateSceneId(undefined)}
       onOpenOnlineSettings={() => { setCandidateSceneId(undefined); openDialog('settings'); }} onAssetsChanged={refreshAssets}
       onApply={choice => replaceScene(candidateSceneId, choice)}/>}
+
+    {editingSlideSceneId && plan && (() => {
+      const idx = plan.scenes.findIndex(scene => scene.id === editingSlideSceneId);
+      if (idx < 0) return null;
+      const target = plan.scenes[idx];
+      const autoSlide = () => deriveKnowledgeSlide(target.script, {
+        index: idx,
+        totalScenes: plan.scenes.length,
+        keywords: target.visual.intent.keywords,
+        storyKeywords: plan.input.storyKeywords
+      });
+      return <SlideEditorModal
+        key={`${plan.id}-${target.id}-${plan.revision}`}
+        sceneNumber={idx + 1}
+        script={target.script}
+        initialSlide={target.visual.slide ?? autoSlide()}
+        autoSlide={autoSlide}
+        busy={replacingScene === target.id}
+        onClose={() => setEditingSlideSceneId(undefined)}
+        onSave={slide => saveSceneSlide(target.id, slide)}
+      />;
+    })()}
 
     {cloneOpen && <Modal title="克隆音色" subtitle="用一段参考录音制作自己的旁白音色。" close={() => !cloneBusy && setCloneOpen(false)}>
       {optionalModels && !optionalModels.clone.installed ? <div className="settings-form">
@@ -1512,6 +1644,51 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
             {cacheError && <p className="field-error" role="alert">{cacheError}</p>}
           </div>
         </Feature>}
+        <Feature title="成片字体库（免费商用 OFL + 本地导入）" description="文案成片与口播精剪共用。不膨胀安装包，可按需一键下载免费商用开源中文字体，或导入本机 TTF / OTF / WOFF2。"
+          status={`已装 ${fonts.filter(item => item.category !== 'preset' && item.installed).length} 款`} ready={fonts.some(item => item.category !== 'preset' && item.installed)}>
+          <div className="font-manager">
+            <div className="font-manager-list">
+              {fonts.filter(item => item.category === 'ofl').map(item => (
+                <div key={item.id} className="font-manager-row">
+                  <div className="font-manager-info">
+                    <b>{item.name} <em>{item.sizeHint}</em></b>
+                    <small>{item.description}</small>
+                  </div>
+                  <div className="font-manager-actions">
+                    {item.installed ? (
+                      <>
+                        <span className="font-installed-tag">已安装</span>
+                        <button type="button" className="secondary-button" disabled={Boolean(fontBusyId)} onClick={() => void removeFontItem(item.id)}>卸载</button>
+                      </>
+                    ) : (
+                      <button type="button" className="modal-primary" disabled={Boolean(fontBusyId)} onClick={() => void downloadOflFont(item.id)}>
+                        {fontBusyId === item.id ? '正在下载…' : '一键下载'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {fonts.filter(item => item.category === 'custom').map(item => (
+                <div key={item.id} className="font-manager-row is-custom">
+                  <div className="font-manager-info">
+                    <b>{item.name} <em>本地</em></b>
+                    <small>{item.description}</small>
+                  </div>
+                  <div className="font-manager-actions">
+                    <button type="button" className="secondary-button" disabled={Boolean(fontBusyId)} onClick={() => void removeFontItem(item.id)}>删除</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="model-actions">
+              <button type="button" className="secondary-button" disabled={Boolean(fontBusyId)} onClick={() => void importCustomFont()}>
+                {fontBusyId === 'import' ? '正在导入…' : '导入本地字体（TTF / OTF / WOFF2）'}
+              </button>
+            </div>
+            {fontNotice && <p role="status">{fontNotice}</p>}
+            {fontError && <p className="field-error" role="alert">{fontError}</p>}
+          </div>
+        </Feature>
         <Feature title="本地 / 外部 TTS API（轻量设备推荐）" description="兼容 AudioCpp-Desktop、qwentts.cpp（tts-server）等 OpenAI /v1/audio/speech 接口。CPU 或 2–4 GB 显存设备可流畅运行，启用后无需下载 4.5 GB 内置旁白模型。"
           status={usingExternalTts ? '已启用' : '可选'} ready={usingExternalTts}>
           <div className="external-tts-form">

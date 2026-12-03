@@ -44,6 +44,18 @@ describe('recorded-speech captions', () => {
     expect(talkAss(project)).toContain('……');
     expect(talkSrt(project)).toContain('谢\n谢谢');
   });
+  it('skips legacy ASR orphan punctuation-only cues so a lone period never flashes on screen', () => {
+    const project = talkFixture();
+    project.cues.push({
+      id: 'orphan-dot',
+      startMs: 5200,
+      endMs: 5400,
+      originalText: '。',
+      text: '。',
+      tokens: [{ text: '。', startMs: 5200, endMs: 5400, timingSource: 'recognized' }]
+    });
+    expect(talkOutputCaptions(project).some(cue => cue.text === '。')).toBe(false);
+  });
   it('falls back to a whole cue if corrected text cannot be timed at millisecond precision', () => {
     const project = talkFixture();
     project.cues[0] = { ...project.cues[0], endMs: 101, tokens: [], text: '修改后的文字' };

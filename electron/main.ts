@@ -48,6 +48,7 @@ import {
   CaptionSizeSchema,
   CaptionStyleSchema,
   CreationPresetSchema,
+  KnowledgeSlideSchema,
   PackagingTemplateIdSchema,
   resolvePackagingTemplate,
   SaveCreationPresetInputSchema,
@@ -73,6 +74,8 @@ import { resolveSceneModelPaths } from './composition/scene-model.js';
 import { analyzeSourceContent, matchSourceContent, SOURCE_CONTENT_VERSION, type SourceContentPlan } from './composition/source-content.js';
 import { alignWithSenseVoiceProcess } from './alignment/sensevoice-process.js';
 import { registerTalkingHead } from './talking-head/ipc.js';
+import { VideoFontStore } from './fonts.js';
+import { VideoFontIdSchema } from '../shared/fonts.js';
 import { isStreamableMedia, streamMediaFile } from './media/stream.js';
 import { cachedPublishVideo, publishDestination, suggestPublishCopy, writePublishBundle } from './publishing.js';
 import { PublishCopyRequestSchema, PublishDraftSchema } from '../shared/publishing.js';
@@ -727,13 +730,16 @@ if (cliMode) {
     }
     if (source === 'coverr' && tier) settings.set('coverrTier', tier);
   });
+  const fonts = new VideoFontStore(path.join(app.getPath('userData'), 'fonts'));
+  void fonts.ensureLoaded();
+  const resolveFont = (fontId?: string) => fonts.resolveSync(fontId);
   const music = new OpenverseClient((input, init) => net.fetch(input instanceof Request ? input : String(input), init));
   const makeRenderer = (plan: EditPlan) => new HyperframesPreviewRenderer(assetId => {
     if (assetId === 'source-video' && plan.input.sourceVideoPath) return plan.input.sourceVideoPath;
     const asset = library.byId(assetId);
     if (!asset) throw new Error(`素材 ${assetId} 不存在`);
     return asset.filePath;
-  }, rendererTools());
+  }, rendererTools(), resolveFont);
   const preparePreview = async (plan: EditPlan) => {
     const workspace = path.join(projectsRoot, plan.id, 'preview', `r${plan.revision}`);
     const prepared = await makeRenderer(plan).prepare(plan, workspace);
@@ -772,8 +778,25 @@ if (cliMode) {
     },
     rendererTools, sceneModelPaths,
     createContentModel: () => createTextContentModel()?.model,
+    resolveFont,
     allowOutput: file => allowedShellPaths.add(path.resolve(file))
   });
+
+  ipcMain.handle('fonts:list', () => fonts.list());
+  ipcMain.handle('fonts:download', (_event, fontIdValue: unknown) => {
+    const fontId = VideoFontIdSchema.parse(fontIdValue);
+    return fonts.downloadOfl(fontId, (input, init) => net.fetch(input instanceof Request ? input : String(input), init));
+  });
+  ipcMain.handle('fonts:import', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择本地字体文件（TTF / OTF / WOFF2）',
+      properties: ['openFile'],
+      filters: [{ name: '字体文件', extensions: ['ttf', 'otf', 'woff2'] }]
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    return fonts.importLocal(picked.filePaths[0]);
+  });
+  ipcMain.handle('fonts:remove', (_event, fontIdValue: unknown) => fonts.remove(VideoFontIdSchema.parse(fontIdValue)));
 
   ipcMain.handle('publishing:suggest-copy', async (_event, value: unknown) => {
     const request = PublishCopyRequestSchema.parse(value);
@@ -1354,7 +1377,8 @@ if (cliMode) {
     const sceneId = z.string().min(1).max(160).parse(sceneIdValue);
     const patch = z.object({
       motion: z.enum(['none', 'slow-zoom-in', 'slow-zoom-out', 'pan-left', 'pan-right']).optional(),
-      transition: z.enum(['cut', 'crossfade', 'dip-to-black']).optional()
+      transition: z.enum(['cut', 'crossfade', 'dip-to-black']).optional(),
+      slide: KnowledgeSlideSchema.optional()
     }).strict().parse(patchValue);
     if (projectLocks.has(projectId)) throw new Error('工程正在处理，请稍后再试');
     projectLocks.add(projectId);
@@ -1365,10 +1389,18 @@ if (cliMode) {
       const scenes = plan.scenes.map(scene => scene.id !== sceneId ? scene : {
         ...scene,
         ...(patch.transition ? { transition: patch.transition } : {}),
-        visual: {
-          ...scene.visual,
-          ...(patch.motion ? { motion: patch.motion } : {})
-        }
+        visual: patch.slide
+          ? {
+              type: 'kinetic-text' as const,
+              fit: scene.visual.fit,
+              motion: 'none' as const,
+              slide: patch.slide,
+              intent: scene.visual.intent
+            }
+          : {
+              ...scene.visual,
+              ...(patch.motion ? { motion: patch.motion } : {})
+            }
       });
       const updated = EditPlanSchema.parse({
         ...plan,
@@ -1620,7 +1652,8 @@ if (cliMode) {
         templateId: PackagingTemplateIdSchema,
         captionStyle: CaptionStyleSchema.optional(),
         captionPosition: CaptionPositionSchema.optional(),
-        captionSize: CaptionSizeSchema.optional()
+        captionSize: CaptionSizeSchema.optional(),
+        fontId: VideoFontIdSchema.optional()
       }).strict().parse(value);
       const target = resolvePackagingTemplate(input.templateId);
       let candidate = EditPlanSchema.parse({
@@ -1633,7 +1666,8 @@ if (cliMode) {
           id: target.id,
           captionStyle: input.captionStyle ?? target.defaultCaptionStyle,
           ...(input.captionPosition ? { captionPosition: input.captionPosition } : {}),
-          ...(input.captionSize ? { captionSize: input.captionSize } : {})
+          ...(input.captionSize ? { captionSize: input.captionSize } : {}),
+          ...(input.fontId ? { fontId: input.fontId } : {})
         },
         output: { ...plan.output, outputPath: undefined }
       });
@@ -1800,7 +1834,7 @@ if (cliMode) {
             ...(kind === 'narration-mp3' && rate !== 1 ? ['-af', tempo] : []), '-c:a', 'libmp3lame', '-b:a', '192k', temporary],
             { windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
         } finally { await rm(workspace, { recursive: true, force: true }); }
-      } else await writeFile(temporary, kind === 'srt' ? exportSrt(plan) : exportAss(plan), 'utf8');
+      } else await writeFile(temporary, kind === 'srt' ? exportSrt(plan) : exportAss(plan, resolveFont(plan.template.fontId).assFontName), 'utf8');
       await rename(temporary, outputPath);
       allowedShellPaths.add(path.resolve(outputPath));
       return { outputPath };

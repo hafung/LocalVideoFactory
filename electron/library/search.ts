@@ -54,14 +54,14 @@ function directTagMatch(
   const manual = meaningfulTags(asset.manualTags, isAutoSceneSearch);
   if (manual.length) {
     if (sceneNorm && manual.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 8, reason: '分镜人工标签匹配' };
-    if (queryNorm && manual.some(tag => queryTerms.has(tag) || (!isAutoSceneSearch && matchesDirectTag(queryNorm, tag)))) return { bonus: 6, reason: '人工标签匹配' };
+    if (queryNorm && manual.some(tag => queryTerms.has(tag) || matchesDirectTag(queryNorm, tag))) return { bonus: 6, reason: '人工标签匹配' };
     if (storyNorm && manual.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 4, reason: '主题人工标签匹配' };
     if (manual.some(tag => queryTerms.has(tag))) return { bonus: 3, reason: '人工标签匹配' };
   }
   const visual = meaningfulTags(asset.visualTags ?? [], true);
   if (visual.length) {
     if (sceneNorm && visual.some(tag => matchesDirectTag(sceneNorm, tag))) return { bonus: 6, reason: 'AI 识图分镜匹配' };
-    if (queryNorm && visual.some(tag => queryTerms.has(tag) || (!isAutoSceneSearch && matchesDirectTag(queryNorm, tag)))) return { bonus: 4.5, reason: 'AI 识图匹配' };
+    if (queryNorm && visual.some(tag => queryTerms.has(tag) || matchesDirectTag(queryNorm, tag))) return { bonus: 4.5, reason: 'AI 识图匹配' };
     if (storyNorm && visual.some(tag => matchesDirectTag(storyNorm, tag))) return { bonus: 2.5, reason: 'AI 识图主题匹配' };
     if (visual.some(tag => queryTerms.has(tag))) return { bonus: 2, reason: 'AI 识图匹配' };
   }

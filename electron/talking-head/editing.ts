@@ -14,22 +14,48 @@ export function parseTalkSilence(log: string, durationMs: number): TalkRange[] {
   return mergeTalkRanges(ranges);
 }
 
+const punctuationOnly = /^[\p{P}\p{S}\s]+$/u;
+
 export function talkCues(tokens: TalkToken[]): TalkCue[] {
   const cues: TalkCue[] = [];
   let batch: TalkToken[] = [];
+  const appendToPrevious = (items: TalkToken[]) => {
+    const last = cues.at(-1);
+    if (!last || !items.length) return;
+    const suffix = items.map(token => token.text).join('').trim();
+    if (!suffix) return;
+    last.text += suffix;
+    last.originalText += suffix;
+    last.endMs = Math.max(last.endMs, items.at(-1)!.endMs);
+    last.tokens = [...last.tokens, ...items];
+  };
   const flush = () => {
     if (!batch.length) return;
     const text = batch.map(token => token.text).join('').trim();
-    if (text) cues.push({ id: `cue-${String(cues.length + 1).padStart(5, '0')}`, startMs: batch[0].startMs,
-      endMs: batch.at(-1)!.endMs, originalText: text, text, tokens: batch });
+    if (text) {
+      if (punctuationOnly.test(text)) appendToPrevious(batch);
+      else cues.push({ id: `cue-${String(cues.length + 1).padStart(5, '0')}`, startMs: batch[0].startMs,
+        endMs: batch.at(-1)!.endMs, originalText: text, text, tokens: batch });
+    }
     batch = [];
   };
   for (const token of tokens) {
+    const trimmed = token.text.trim();
+    if (!trimmed) continue;
+    if (punctuationOnly.test(trimmed)) {
+      if (batch.length) {
+        batch.push(token);
+        if (/[。！？!?；;]$/u.test(trimmed)) flush();
+      } else {
+        appendToPrevious([token]);
+      }
+      continue;
+    }
     const previous = batch.at(-1);
     if (previous && (token.startMs - previous.endMs > 550 || token.endMs - batch[0].startMs > 6500 ||
       Array.from(batch.map(item => item.text).join('') + token.text).length > 26)) flush();
     batch.push(token);
-    if (/[。！？!?；;]$/u.test(token.text.trim())) flush();
+    if (/[。！？!?；;]$/u.test(trimmed)) flush();
   }
   flush(); return cues;
 }
@@ -81,6 +107,7 @@ export function updateTalkProject(input: TalkProject, update: TalkUpdate): TalkP
   if (change.captions) project.captions = change.captions;
   if (change.audio) project.audio = change.audio;
   if (change.framing) project.framing = change.framing;
+  if (change.playbackRate !== undefined) project.playbackRate = change.playbackRate;
   const edited = new Set<string>();
   for (const edit of change.edits ?? []) {
     if (edited.has(edit.cueId)) throw new Error('同一字幕不能重复修改');

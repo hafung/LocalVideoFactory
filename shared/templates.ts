@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AssetGroupModeSchema, MediaSourcePolicySchema } from './library.js';
+import { VideoFontIdSchema } from './fonts.js';
 
 export const PACKAGING_TEMPLATE_IDS = [
   'editorial-clean',
@@ -16,7 +17,7 @@ export type PackagingTemplateId = z.infer<typeof PackagingTemplateIdSchema>;
 export const CaptionStyleSchema = z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']);
 export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 
-export const CaptionPositionSchema = z.enum(['bottom', 'center', 'top']);
+export const CaptionPositionSchema = z.enum(['bottom', 'lower-middle', 'center', 'top']);
 export type CaptionPosition = z.infer<typeof CaptionPositionSchema>;
 
 export const CaptionSizeSchema = z.enum(['compact', 'standard', 'large']);
@@ -183,6 +184,7 @@ export const CreationPresetSchema = z.object({
   captionHighlight: z.enum(['none', 'word', 'phrase']),
   captionPosition: CaptionPositionSchema.default('bottom'),
   captionSize: CaptionSizeSchema.default('standard'),
+  fontId: VideoFontIdSchema.optional(),
   bgmAssetId: z.string().min(1).max(160).optional(),
   bgmVolume: z.number().min(0).max(2).default(0.15),
   bgmDucking: z.boolean().default(true),

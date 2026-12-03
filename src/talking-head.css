@@ -13,11 +13,171 @@
 .workflow-pane{flex:1;min-height:0}.workflow-pane[hidden]{display:none}
 @media(max-width:620px){.workspace-brand span{display:none}}
 @media(max-width:420px){.workspace-header{padding-inline-start:10px;gap:7px}.workspace-brand strong{display:none}.workflow-nav button{padding-inline:8px}}
-.talk-app{--talk-muted:#9298a4}.talk-app button{cursor:pointer}.talk-app button:disabled{opacity:.45;cursor:not-allowed}.talk-layout{display:grid;grid-template-columns:minmax(255px,25%) minmax(300px,1fr) minmax(325px,34%);flex:1;min-height:0}.talk-controls,.talk-preview,.talk-editor{min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#50564a transparent;padding:26px}.talk-controls{border-right:1px solid #24262c}.talk-controls .pane-heading h1{font-size:29px;line-height:1.3}.talk-controls .pane-heading p{font-size:12px;margin-bottom:22px}.talk-import{border:1px dashed #434a3a;border-radius:14px;padding:24px 15px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;background:#151913;color:#c4d7a1}.talk-import b{max-width:100%;font-size:13px;overflow-wrap:anywhere}.talk-import small{color:var(--talk-muted);font-size:11px;line-height:1.7}.talk-field{display:flex;flex-direction:column;gap:7px;font-size:12px;color:#cbd0d8;margin:17px 0}.talk-field select,.talk-field textarea,.talk-editor-toolbar input,.talk-manual input{min-width:0;width:100%;border:1px solid #363a43;border-radius:8px;background:#17191e;color:#eef0e9;padding:9px 10px;font:inherit}.talk-field textarea{min-height:105px;resize:vertical;line-height:1.6}.talk-field small,.talk-hint{color:var(--talk-muted);font-size:11px;line-height:1.8}.talk-controls .generate-button{width:100%;height:44px;font-size:12px;margin:15px 0}.talk-controls>.secondary-button{margin-top:9px;max-width:100%;height:auto;min-height:36px;white-space:normal}.talk-status{font-size:11px;color:#a4a0a0;line-height:1.7}.talk-status.ready{color:#b0c78e}.talk-divider{height:1px;background:#292c33;margin:23px 0}.talk-check{display:flex;align-items:center;gap:8px;font-size:12px;margin:17px 0}.talk-check input{accent-color:#d9ff69}.talk-audio{font-size:12px;color:#bdc4ce;margin:22px 0}.talk-audio summary{cursor:pointer}.talk-preview{background:#101115;display:flex;flex-direction:column;align-items:center}.talk-preview>*{width:100%}.talk-section-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.talk-section-title h2{margin:0;font-size:18px}.talk-section-title small{font-size:11px;color:#a6ba8f}.talk-stage{display:grid;place-items:center;min-height:350px;border:1px solid #30343b;border-radius:15px;background:#090a0c;overflow:hidden}.talk-stage.has-video{width:auto;height:min(58vh,660px);max-width:100%;min-height:0;flex:none}.talk-stage hyperframes-player{display:block;width:100%;height:100%}.talk-empty{text-align:center;color:#9298a4;padding:38px 15px}.talk-empty svg{color:#b4cf86}.talk-empty h3{font-size:17px;color:#d5dacf;font-weight:600;margin-top:22px}.talk-empty p{font-size:12px;line-height:1.9}.talk-metadata{font-size:11px;color:var(--talk-muted);overflow-wrap:anywhere;line-height:1.7}.talk-actions{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0}.talk-actions button,.talk-primary,.talk-editor-toolbar button,.talk-dialog button{border:1px solid #383e47;border-radius:7px;min-height:33px;padding:7px 11px;background:#1c2026;color:#d7ddd0;font-size:11px;display:inline-flex;align-items:center;justify-content:center;gap:5px}.talk-primary,.talk-actions .talk-primary{background:#d9ff69;color:#14190b;border-color:#d9ff69;font-weight:700}.talk-notice{color:#bddb8e;font-size:12px;line-height:1.7}.talk-error{padding:12px;border:1px solid #623d40;border-radius:8px;background:#271a1d;color:#ffb9bd;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.talk-progress{margin-top:13px;padding:11px;border:1px solid #30372d;border-radius:8px;display:grid;gap:8px;font-size:11px;line-height:1.7}.talk-progress progress{width:100%;accent-color:#d9ff69}.talk-progress button{border:0;background:none;color:#d9ff69;display:flex;align-items:center;gap:6px}.talk-analysis-note{font-size:11px;color:var(--talk-muted);line-height:1.8;margin-top:22px}.talk-analysis-note summary{cursor:pointer}.talk-editor{border-left:1px solid #24262c;background:#121418}.talk-tabs{display:flex;gap:4px;border-bottom:1px solid #30343b;padding-bottom:12px;margin-bottom:17px}.talk-tabs button{flex:1;min-height:34px;border:1px solid transparent;border-radius:7px;background:transparent;color:#9da5b2;font-size:12px}.talk-tabs button[aria-pressed=true]{border-color:#4c583b;background:#242d1e;color:#d9ff69}.talk-editor-toolbar{display:flex;gap:8px;margin:14px 0}.talk-editor-toolbar input{font-size:11px}.talk-editor-toolbar button{white-space:nowrap}.talk-cue{padding:13px;border:1px solid #30353e;background:#171a1f;border-radius:10px;margin:9px 0}.talk-cue.removed{border-style:dashed}.talk-cue-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.talk-cue-heading button{display:flex;align-items:center;gap:5px;border:0;background:none;color:#b4c993;font-size:10px;padding:0}.talk-cue-heading span{color:#8f98a7;font-size:10px}.talk-cue textarea{width:100%;resize:vertical;border:1px solid #393f48;border-radius:7px;background:#101216;color:#eef0e9;padding:10px;font-size:13px;line-height:1.65}.talk-cue details{font-size:10px;color:#9da5b2;line-height:1.7;margin:9px 0}.talk-cue summary{cursor:pointer}.talk-cue details button,.talk-text-button{border:0;background:none;color:#b7cf94;font-size:11px;padding:4px 0;text-align:left}.talk-cue details p{white-space:pre-wrap;overflow-wrap:anywhere}.talk-cut{padding:13px;border:1px solid #343842;border-radius:9px;margin:11px 0;background:#181b20}.talk-cut.applied{border-color:#445038}.talk-cut>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px}.talk-cut b{font-size:12px}.talk-cut span,.talk-cut small{font-size:10px;color:#a1af8d}.talk-cut small{display:block;margin-top:8px;color:#959eac}.talk-cut p{font-size:11px;line-height:1.8;color:#aeb5c1;overflow-wrap:anywhere}.talk-manual{padding:13px;border:1px solid #444d3a;border-radius:9px;margin-bottom:20px;background:#171d15}.talk-manual>b{font-size:12px}.talk-manual>div{display:flex;gap:8px;margin-top:12px}.talk-manual label{display:grid;gap:7px;min-width:0;flex:1;font-size:10px;color:#acb7a1}.talk-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.talk-dialog-backdrop{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:24px;background:#05070acf;backdrop-filter:blur(7px)}.talk-dialog{width:min(760px,100%);max-height:90vh;overflow:auto;padding:23px;border:1px solid #3a4048;border-radius:15px;background:#15181d;box-shadow:0 24px 90px #0008}.talk-dialog header{display:flex;justify-content:space-between;gap:16px;margin-bottom:18px}.talk-dialog header button{align-self:flex-start}.talk-dialog h2{font-size:19px;margin:0}.talk-dialog p{font-size:12px;color:#a8b0bd;line-height:1.7}.talk-dialog video{display:block;width:100%;max-height:55vh;background:#08090b}.talk-library{width:min(1100px,100%)}
-.talk-app .talk-stage.has-video{height:auto;position:relative}.talk-stage.has-video hyperframes-player{position:absolute;inset:0}
-.talk-audio .talk-actions{align-items:center}
-.talk-audio .talk-actions button[aria-pressed=true]{border-color:#4c583b;background:#242d1e;color:#d9ff69}
-.talk-highlights .talk-field textarea{min-height:58px}.highlight-edit>label{margin-bottom:6px}.highlight-context{font-size:11px;color:#b6c1cd}.highlight-context p{white-space:pre-wrap;max-height:127px;overflow:auto}.talk-framing{font-size:12px;color:#bdc4ce;margin-block:16px}.talk-framing summary{cursor:pointer}.talk-framing input[type=range]{padding-inline:0;accent-color:#d9ff69}
-@media(max-width:1150px){.talk-layout{grid-template-columns:250px minmax(0,1fr)}.talk-editor{grid-column:1/-1;max-height:55vh;border-top:1px solid #30343b}.talk-layout{overflow:auto;align-content:start}.talk-controls,.talk-preview{min-height:500px;overflow:visible}}
-@media(max-width:700px){.talk-layout{display:block}.talk-controls,.talk-preview,.talk-editor{padding:20px;min-height:0;max-height:none}.talk-controls{border-right:0}}
+
+.talk-app { --talk-muted: #9298a4; }
+.talk-app button { cursor: pointer; }
+.talk-app button:disabled { opacity: .45; cursor: not-allowed; }
+.talk-layout { display: grid; grid-template-columns: minmax(250px, 24%) minmax(320px, 1fr) minmax(340px, 35%); flex: 1; min-height: 0; }
+.talk-controls, .talk-preview { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #50564a transparent; padding: 22px; }
+.talk-controls { border-right: 1px solid #24262c; }
+.talk-controls .pane-heading h1 { font-size: 27px; line-height: 1.28; }
+.talk-controls .pane-heading p { font-size: 12px; margin-bottom: 18px; }
+.talk-import { border: 1px dashed #434a3a; border-radius: 13px; padding: 18px 14px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; background: #151913; color: #c4d7a1; }
+.talk-import b { max-width: 100%; font-size: 12.5px; overflow-wrap: anywhere; }
+.talk-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #cbd0d8; margin: 12px 0; }
+.talk-field select, .talk-field textarea, .talk-editor-toolbar input, .talk-manual-inputs input { min-width: 0; width: 100%; border: 1px solid #363a43; border-radius: 8px; background: #17191e; color: #eef0e9; padding: 8px 10px; font: inherit; font-size: 12px; }
+.talk-field textarea { min-height: 82px; resize: vertical; line-height: 1.55; }
+.talk-field small, .talk-hint { color: var(--talk-muted); font-size: 11px; line-height: 1.7; }
+.talk-controls .generate-button { width: 100%; height: 42px; font-size: 12.5px; margin: 12px 0; }
+.talk-controls > .secondary-button { margin-top: 8px; max-width: 100%; height: auto; min-height: 35px; white-space: normal; }
+.talk-status { font-size: 11px; color: #a4a0a0; line-height: 1.65; }
+.talk-status.ready { color: #b0c78e; }
+.talk-divider { height: 1px; background: #262932; margin: 18px 0 14px; }
+.talk-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #d3d7df; margin: 10px 0 2px; }
+.talk-check input { accent-color: #d9ff69; }
+
+.talk-section-box { border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 11px; padding: 10px 12px; background: rgba(255, 255, 255, 0.02); margin-bottom: 10px; font-size: 12px; color: #cbd0d8; }
+.talk-section-box > summary { cursor: pointer; font-weight: 600; color: #e4e8f0; user-select: none; }
+.talk-section-box[open] > summary { margin-bottom: 10px; }
+.talk-caption-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.talk-caption-grid .talk-field { margin: 0; gap: 4px; font-size: 11px; }
+.talk-caption-grid select { padding: 6px 8px; font-size: 11.5px; }
+
+.talk-preview { background: #101115; display: flex; flex-direction: column; align-items: center; }
+.talk-preview > * { width: 100%; }
+.talk-section-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.talk-section-title h2 { margin: 0; font-size: 17px; }
+.talk-section-title small { font-size: 11px; color: #a6ba8f; }
+.talk-stage { display: grid; place-items: center; min-height: 340px; border: 1px solid #30343b; border-radius: 14px; background: #090a0c; overflow: hidden; }
+.talk-stage.has-video { width: auto; height: auto; max-width: 100%; min-height: 0; flex: none; position: relative; }
+.talk-stage.has-video hyperframes-player { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.talk-empty { text-align: center; color: #9298a4; padding: 38px 15px; }
+.talk-empty svg { color: #b4cf86; }
+.talk-empty h3 { font-size: 17px; color: #d5dacf; font-weight: 600; margin-top: 20px; }
+.talk-empty p { font-size: 12px; line-height: 1.85; }
+
+/* Instant layout & presenter PiP bar under preview */
+.talk-layout-bar { margin-top: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(18, 20, 26, 0.85); display: grid; gap: 9px; }
+.talk-layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.talk-seg, .talk-aspect-pills, .talk-theme-pills, .talk-pill-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.talk-seg { padding: 3px; border-radius: 9px; background: #101218; border: 1px solid rgba(255, 255, 255, 0.08); }
+.talk-seg button { border: 0; border-radius: 6px; padding: 5px 11px; background: transparent; color: #a7aebc; font-size: 11.5px; font-weight: 600; transition: background-color 140ms ease, color 140ms ease; }
+.talk-seg button[aria-pressed=true] { background: #26311d; color: #d9ff69; }
+.talk-aspect-pills button, .talk-theme-pills button, .talk-pill-group button { height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); color: #b3bac7; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease; }
+.talk-aspect-pills button[aria-pressed=true], .talk-theme-pills button[aria-pressed=true], .talk-pill-group button[aria-pressed=true] { border-color: rgba(217, 255, 105, 0.52); background: rgba(217, 255, 105, 0.14); color: #e9ff9f; font-weight: 600; }
+.talk-crop-toggle { height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.1); background: transparent; color: #9ea6b5; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; }
+.talk-crop-toggle.is-open { border-color: rgba(217, 255, 105, 0.45); color: #d9ff69; }
+.talk-speed-inline { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #aeb5c3; }
+.talk-speed-inline select { height: 28px; padding: 0 24px 0 8px !important; font-size: 11px; border-radius: 7px; }
+.talk-presenter-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.talk-pip-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.talk-pip-controls select, .talk-crop-row select { height: 28px; padding: 0 26px 0 8px; font-size: 11px; border-radius: 7px; }
+.talk-inline-range { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #aeb5c3; }
+.talk-inline-range input[type=range] { width: 76px; accent-color: #d9ff69; padding: 0; }
+.talk-crop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+
+.talk-metadata { font-size: 11px; color: var(--talk-muted); overflow-wrap: anywhere; line-height: 1.6; margin: 10px 0 4px; }
+.talk-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0; }
+.talk-actions button, .talk-primary, .talk-dialog button { border: 1px solid #383e47; border-radius: 7px; min-height: 32px; padding: 6px 11px; background: #1c2026; color: #d7ddd0; font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.talk-primary, .talk-actions .talk-primary { background: #d9ff69; color: #14190b; border-color: #d9ff69; font-weight: 700; }
+.talk-notice { color: #bddb8e; font-size: 11.5px; line-height: 1.6; margin-top: 6px; }
+.talk-error { padding: 10px 12px; border: 1px solid #623d40; border-radius: 8px; background: #271a1d; color: #ffb9bd; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; margin-top: 8px; }
+.talk-progress { margin-top: 10px; padding: 10px; border: 1px solid #30372d; border-radius: 8px; display: grid; gap: 7px; font-size: 11px; line-height: 1.6; }
+.talk-progress progress { width: 100%; accent-color: #d9ff69; }
+.talk-progress button { border: 0; background: none; color: #d9ff69; display: flex; align-items: center; gap: 6px; }
+.talk-analysis-note { font-size: 11px; color: var(--talk-muted); line-height: 1.7; margin-top: 14px; }
+.talk-analysis-note summary { cursor: pointer; }
+
+/* Right transcript & cuts editor: sticky header + dense scannable rows */
+.talk-editor { min-width: 0; min-height: 0; border-left: 1px solid #24262c; background: #121418; display: flex; flex-direction: column; overflow: hidden; }
+.talk-editor-head { flex: none; padding: 14px 16px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); background: #121418; display: grid; gap: 10px; }
+.talk-editor-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #50564a transparent; padding: 10px 14px 20px; }
+.talk-tabs { display: flex; gap: 6px; }
+.talk-tabs button { flex: 1; min-height: 33px; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; background: rgba(255, 255, 255, 0.02); color: #9da5b2; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.talk-tabs button[aria-pressed=true] { border-color: #4c583b; background: #222b1c; color: #d9ff69; }
+.talk-tab-badge { font-style: normal; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); color: #cdd3de; }
+.talk-tab-badge.is-warn { background: rgba(251, 191, 36, 0.2); color: #fcd34d; }
+
+.talk-editor-toolbar { display: flex; align-items: center; gap: 6px; }
+.talk-editor-toolbar input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; font-size: 11.5px; }
+.talk-filter-pill { flex: none; height: 32px; padding: 0 9px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); color: #aeb6c4; font-size: 11px; white-space: nowrap; }
+.talk-filter-pill.is-active { border-color: rgba(108, 229, 255, 0.45); background: rgba(108, 229, 255, 0.14); color: #9aefff; }
+.talk-sync-state { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: #8c9888; white-space: nowrap; padding: 0 4px; }
+.talk-sync-state.is-busy { color: #d9ff69; }
+.talk-sync-state.is-dirty { color: #fbbf24; }
+.talk-spin { animation: talk-spin 0.9s linear infinite; }
+@keyframes talk-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+.talk-cue-list { display: grid; gap: 5px; }
+.talk-cue-row { padding: 7px 10px 8px; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 9px; background: #161920; transition: border-color 140ms ease, background-color 140ms ease; }
+.talk-cue-row:hover { border-color: rgba(255, 255, 255, 0.14); }
+.talk-cue-row:focus-within { border-color: rgba(217, 255, 105, 0.45); background: #191d25; }
+.talk-cue-row.removed { opacity: 0.56; border-style: dashed; }
+.talk-cue-row.has-overlay { border-left: 2px solid #56d7ff; }
+.talk-cue-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.talk-cue-play { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: #94a38a; font-size: 10.5px; font-variant-numeric: tabular-nums; padding: 2px 4px 2px 0; border-radius: 4px; }
+.talk-cue-play:hover:not(:disabled) { color: #d9ff69; }
+.talk-cue-tools { display: inline-flex; align-items: center; gap: 5px; }
+.talk-cue-mini, .talk-cue-add-visual, .talk-overlay-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 6px; font-size: 10.5px; border: 1px solid transparent; }
+.talk-cue-mini { background: transparent; color: #969fae; }
+.talk-cue-mini:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); color: #e8ecf3; }
+.talk-cue-add-visual { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.08); color: #959ead; opacity: 0.72; transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease; }
+.talk-cue-row:hover .talk-cue-add-visual, .talk-cue-row:focus-within .talk-cue-add-visual { opacity: 1; }
+.talk-cue-add-visual:hover:not(:disabled) { border-color: rgba(217, 255, 105, 0.42); color: #e4ff92; background: rgba(217, 255, 105, 0.1); }
+.talk-overlay-chip { border-color: rgba(86, 215, 255, 0.4); background: rgba(86, 215, 255, 0.14); color: #9ceeff; font-weight: 600; }
+.talk-overlay-chip.is-off { border-color: rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); color: #8c94a3; text-decoration: line-through; }
+
+.talk-cue-input { width: 100%; border: 0; background: transparent; color: #f0f2ec; padding: 2px 0; font: inherit; font-size: 13px; line-height: 1.5; resize: none; outline: none; display: block; }
+.talk-cue-input::placeholder { color: #5c6370; }
+
+/* Cuts tab */
+.talk-cuts-pane { display: grid; gap: 10px; }
+.talk-cut-list { display: grid; gap: 8px; }
+.talk-cut { padding: 11px 12px; border: 1px solid #303540; border-radius: 10px; background: #171a20; }
+.talk-cut.applied { border-color: #445038; }
+.talk-cut > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.talk-cut b { font-size: 12px; }
+.talk-cut span, .talk-cut small { font-size: 10.5px; color: #a1af8d; }
+.talk-cut small { display: block; margin-top: 5px; color: #959eac; }
+.talk-cut p { font-size: 11.5px; line-height: 1.6; color: #aeb5c1; overflow-wrap: anywhere; margin: 5px 0 6px; }
+.talk-manual-box { margin-top: 6px; }
+.talk-manual-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.talk-manual-inputs label { display: grid; gap: 4px; font-size: 11px; color: #a8b0be; }
+
+/* Modals (Overlay editor, AI Highlights, Source audition) */
+.talk-dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: #05070acf; backdrop-filter: blur(7px); }
+.talk-dialog { width: min(720px, 100%); max-height: 88vh; overflow: auto; padding: 22px; border: 1px solid #3a4048; border-radius: 15px; background: #15181d; box-shadow: 0 24px 90px #0008; }
+.talk-overlay-dialog { width: min(560px, 100%); }
+.talk-highlights-dialog { width: min(760px, 100%); }
+.talk-dialog header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+.talk-dialog h2 { font-size: 17px; margin: 0 0 4px; color: #f2f4ee; }
+.talk-dialog header p { font-size: 12px; color: #9ca4b3; line-height: 1.5; margin: 0; }
+.talk-dialog video { display: block; width: 100%; max-height: 55vh; background: #08090b; border-radius: 8px; }
+.talk-overlay-form { display: grid; gap: 12px; }
+.talk-overlay-form .talk-field { margin: 0; }
+.talk-asset-row { display: flex; gap: 6px; align-items: center; }
+.talk-asset-row select { flex: 1; min-width: 0; }
+.talk-asset-row button { flex: none; height: 34px; padding: 0 10px; border: 1px solid #383e47; border-radius: 8px; background: #1c2026; color: #d7ddd0; font-size: 11px; white-space: nowrap; }
+.talk-asset-row button:hover:not(:disabled) { border-color: rgba(217, 255, 105, 0.45); color: #e9ff9f; }
+.talk-overlay-layout-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.talk-overlay-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.talk-danger-btn { border-color: rgba(255, 114, 114, 0.35) !important; background: rgba(255, 107, 107, 0.1) !important; color: #ffb9bd !important; }
+
+.talk-audio .talk-actions { align-items: center; }
+.talk-audio .talk-actions button[aria-pressed=true] { border-color: #4c583b; background: #242d1e; color: #d9ff69; }
+.talk-highlights .talk-field textarea { min-height: 58px; }
+.highlight-edit > label { margin-bottom: 6px; }
+.highlight-context { font-size: 11px; color: #b6c1cd; }
+.highlight-context p { white-space: pre-wrap; max-height: 127px; overflow: auto; }
+
+@media(max-width:1150px) {
+  .talk-layout { grid-template-columns: 250px minmax(0, 1fr); overflow: auto; align-content: start; }
+  .talk-editor { grid-column: 1 / -1; max-height: 58vh; border-left: 0; border-top: 1px solid #30343b; }
+  .talk-controls, .talk-preview { min-height: 500px; overflow: visible; }
+}
+@media(max-width:700px) {
+  .talk-layout { display: block; }
+  .talk-controls, .talk-preview { padding: 18px; min-height: 0; }
+  .talk-editor { max-height: none; }
+  .talk-controls { border-right: 0; }
+}

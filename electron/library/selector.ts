@@ -233,6 +233,8 @@ export async function selectSemanticBroll(
   );
   if (!eligible.length) return plan;
   const minScore = options.minScore ?? 0.62;
+  const scriptIsLatin = /[a-z]{3,}/iu.test(plan.input.script) && (plan.input.script.match(/[\u3400-\u9fff]/gu)?.length ?? 0) < 4;
+  const crossLingualThreshold = options.minScore ?? 0.54;
   const scenes: Scene[] = [];
   let changed = false;
   for (let sceneIndex = 0; sceneIndex < plan.scenes.length; sceneIndex++) {
@@ -249,11 +251,12 @@ export async function selectSemanticBroll(
       return changed ? EditPlanSchema.parse({ ...plan, scenes: [...scenes, ...plan.scenes.slice(sceneIndex)], revision: plan.revision + 1, updatedAt: (options.now ?? new Date()).toISOString() }) : plan;
     }
     options.signal?.throwIfAborted();
-    const matched = eligible.filter(asset =>
-      preferred.includes(asset.type as 'video' | 'image') &&
-      !scene.visual.intent.avoidAssetIds.includes(asset.id) &&
-      (scores.get(asset.id) ?? -1) >= minScore
-    );
+    const matched = eligible.filter(asset => {
+      if (!preferred.includes(asset.type as 'video' | 'image') || scene.visual.intent.avoidAssetIds.includes(asset.id)) return false;
+      const assetHasChinese = /[\u3400-\u9fff]/u.test([...asset.manualTags, ...(asset.visualTags ?? []), asset.name].join(''));
+      const threshold = scriptIsLatin && assetHasChinese ? crossLingualThreshold : minScore;
+      return (scores.get(asset.id) ?? -1) >= threshold;
+    });
     if (!matched.length) { scenes.push(scene); continue; }
     let cursor = scene.startMs;
     const pieces: Scene[] = [];

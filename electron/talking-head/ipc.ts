@@ -20,6 +20,7 @@ import { cachedPublishVideo, publishDestination, writePublishBundle } from '../p
 import { HyperframesPreviewRenderer, type RendererTools } from '../renderers/hyperframes.js';
 import type { PreviewRegistry } from '../renderers/preview-registry.js';
 import type { MediaAsset } from '../../shared/library.js';
+import type { FontResolver } from '../renderers/template-compiler.js';
 
 interface Dependencies {
   userData: string;
@@ -27,6 +28,7 @@ interface Dependencies {
   rendererTools: () => RendererTools | undefined;
   sceneModelPaths: () => { enginePath?: string; modelPath?: string };
   createContentModel?: () => ContentModel | undefined;
+  resolveFont?: FontResolver;
   previews: PreviewRegistry;
   library: { byId(id: string): MediaAsset | undefined; list(limit?: number): MediaAsset[] };
   allowOutput(file: string): void;
@@ -60,7 +62,7 @@ export function registerTalkingHead(deps: Dependencies) {
     try {
       const audio = await prepareTalkAudio(rendering.project, directory, tools(), id => rendering.resolve(id).filePath, signal);
       signal.throwIfAborted();
-      prepared = await compileTalkTemplate(rendering.project, directory, workspace, audio, rendering.resolve);
+      prepared = await compileTalkTemplate(rendering.project, directory, workspace, audio, rendering.resolve, deps.resolveFont);
       signal.throwIfAborted();
       await save?.();
     } catch (error) {
@@ -264,7 +266,7 @@ export function registerTalkingHead(deps: Dependencies) {
             const rendering = await resolveTalkAssets(project, assetId => deps.library.byId(assetId));
             warnings = rendering.warnings;
             const audio = await prepareTalkAudio(rendering.project, directory, tools(), assetId => rendering.resolve(assetId).filePath, controller.signal);
-            const composition = await compileTalkTemplate(rendering.project, directory, workspace, audio, rendering.resolve);
+            const composition = await compileTalkTemplate(rendering.project, directory, workspace, audio, rendering.resolve, deps.resolveFont);
             controller.signal.throwIfAborted();
             const cancellation = setInterval(() => { if (controller.signal.aborted) void renderer.cancel(jobId); }, 50);
             try {
@@ -284,7 +286,8 @@ export function registerTalkingHead(deps: Dependencies) {
         } else {
           const subtitle = path.join(path.dirname(outputPath), `.talk-${jobId}.${kind}`);
           try {
-            await writeFile(subtitle, kind === 'srt' ? talkSrt(project) : talkAss(project));
+            const assFont = deps.resolveFont?.(project.captions.fontId).assFontName ?? 'Microsoft YaHei';
+            await writeFile(subtitle, kind === 'srt' ? talkSrt(project) : talkAss(project, assFont));
             controller.signal.throwIfAborted();
             await rename(subtitle, outputPath);
           } finally { await rm(subtitle, { force: true }); }

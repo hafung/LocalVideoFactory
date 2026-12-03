@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { talkFixture } from './fixtures.test-support.js';
-import { fillerSuggestions, parseTalkSilence, pauseCuts, updateTalkProject } from './editing.js';
+import { fillerSuggestions, parseTalkSilence, pauseCuts, talkCues, updateTalkProject } from './editing.js';
 import { sourceToTalkTime, talkDuration, talkTimeline, TalkProjectSchema } from '../../shared/talking-head.js';
 import { TalkCreateSchema } from '../../shared/talking-head.js';
 import { EditPlanSchema, createDraftEditPlan } from '../../shared/edit-plan.js';
@@ -81,5 +81,16 @@ describe('independent recorded-speech editing', () => {
     expect(parseTalkSilence('silence_start: 1.2\nsilence_end: 2.1\nsilence_start: 5', 6000))
       .toEqual([{ startMs: 1200, endMs: 2100 }, { startMs: 5000, endMs: 6000 }]);
     expect(parseTalkSilence('silence_end: 3.0', 6000)).toEqual([]);
+  });
+
+  it('attaches trailing or delayed punctuation tokens to the previous sentence instead of emitting a standalone period cue', () => {
+    const longSentence = '这是一段刚好超过二十六个字的很长的口播句子测试文本内容';
+    const cues = talkCues([
+      { text: longSentence, startMs: 100, endMs: 1800, timingSource: 'recognized' },
+      { text: '。', startMs: 2500, endMs: 2600, timingSource: 'recognized' },
+      { text: '下一句开始', startMs: 2800, endMs: 3600, timingSource: 'recognized' },
+      { text: '！', startMs: 4300, endMs: 4400, timingSource: 'recognized' }
+    ]);
+    expect(cues.map(cue => cue.text)).toEqual([`${longSentence}。`, '下一句开始！']);
   });
 });

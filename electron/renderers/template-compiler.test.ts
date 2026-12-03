@@ -185,4 +185,30 @@ describe('fixed composition compiler', () => {
     expect(wbHtml).toContain('class="slide-draw"');
     expect(wbHtml).toContain('pos-top size-large');
   });
+
+  it('binds visible Ken Burns camera motion on video clips directly to the root timeline', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-motion-')); temporary.push(root);
+    const narrationPath = path.join(root, 'narration.wav'); await writeFile(narrationPath, wav());
+    const videoPath = path.join(root, 'clip.mp4'); await writeFile(videoPath, 'video');
+    const draft = createDraftEditPlan({ id: 'motion', script: '运镜测试。', voiceId: 'vivian' });
+    const resolved = resolveEditPlan(draft, {
+      narration: {
+        audioPath: narrationPath,
+        durationMs: 3000,
+        segments: [{ id: 'scene-001', text: '运镜测试。', startMs: 0, endMs: 3000, audioPath: narrationPath }]
+      }
+    });
+    const plan = {
+      ...resolved,
+      scenes: [{
+        ...resolved.scenes[0],
+        visual: { ...resolved.scenes[0].visual, type: 'video' as const, assetId: 'clip', sourceInMs: 0, sourceOutMs: 3000, motion: 'slow-zoom-out' as const }
+      }]
+    };
+    const prepared = await compileFixedTemplate(plan, path.join(root, 'preview'), () => videoPath);
+    const html = await readFile(prepared.entryUrl, 'utf8');
+    expect(html).toContain('data-motion="slow-zoom-out"');
+    expect(html).toContain('window.__timelines["voxweave-root"]=rootTimeline(');
+    expect(html).toContain('{scale:1.18,xPercent:0},{scale:1,xPercent:0');
+  });
 });

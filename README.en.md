@@ -6,14 +6,14 @@
 
 ### Make short videos from a script or edit a talking-head recording.
 
-**Automatic footage search · Smart source selection · Automatic editing · Voice cloning · Dynamic captions · Open music**
+**6 Packaging Templates · Knowledge Slides & Whiteboard · Talking-Head PiP · Folder Asset Groups · Local Voice Cloning · Open Music**
 
-Two local workflows in one desktop app, with a shared media library and creative settings.
+Two local workflows in one desktop app, with a shared media library, saved presets, and CPU-friendly rendering.
 
 [简体中文](README.md) · [English](README.en.md) · [Download for Windows](https://github.com/hafung/LocalVideoFactory/releases/latest) · [Run from source](docs/building.md) · [Issues](https://github.com/hafung/LocalVideoFactory/issues)
 
 [![CI](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml)
-[![Source](https://img.shields.io/badge/source-v0.4.0-d9ff69?labelColor=17181d)](package.json)
+[![Source](https://img.shields.io/badge/source-v0.5.0-d9ff69?labelColor=17181d)](package.json)
 [![Windows](https://img.shields.io/badge/desktop-Windows_x64-0078D4)](docs/building.md)
 [![Local AI](https://img.shields.io/badge/inference-local_CPU-6d5efc)](#a-local-ai-production-stack)
 [![License](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
@@ -41,48 +41,51 @@ Preview the result in the studio, then adjust footage and captions with scene ca
 
 ## A production line, from script to screen
 
+Switch between **Script to Video** and **Talking-Head Studio** at the top—both share your media library, creative presets, and model settings. **Talking-Head Studio** keeps your original voice, tightens long pauses, suggests filler cuts, refines captions, and offers both corner overlays and a **Knowledge Presenter PiP layout** (dynamic visual stage + rounded/circular speaker window in 3 themes: Midnight Blue, Warm Whiteboard, and Obsidian). Both workflows export MP4, cover images, and post copy. [Talking-head guide (ZH)](docs/talking-head.zh-CN.md)
+
 ```text
-Script + optional source video
+Script + optional source video / local asset folder group
           ↓
-Local AI storyboarding and visual search intent
+Local or external AI storyboarding, search intent & slide planning
           ↓
-TTS narration → audio-driven timing → SenseVoice caption alignment
+Local or external TTS → audio-driven timing → SenseVoice caption alignment
           ↓
-Content-matched source clips / local B-roll / online stock / motion typography
+Source clips / local library (folder groups & offline mode) / stock / 6 visual templates
           ↓
 Word or phrase highlights + narration / original audio / BGM mix
           ↓
-Preview → scene-card and caption edits → MP4 / MP3 / SRT / ASS
+1-sec lossless template & caption refresh → scene/slide/motion edits → MP4 / MP3 / SRT / ASS
 ```
 
 ## A studio-sized workflow on your own computer
 
 | Capability | What it does |
 | --- | --- |
-| 🧠 **AI storyboarding** | Local Qwen3.5-4B turns script segments into visual intent and media search terms. |
-| 👁️ **Multimodal source selection** | Sampled-frame understanding, source speech, and speech/shot boundaries help select footage that matches the narration. |
-| 🎙️ **Narration and voice cloning** | Qwen3-TTS 1.7B generates speech locally; reference audio produces reusable `.qvoice` profiles. |
-| ⏱️ **Audio-driven timing** | Real narration duration determines scene and caption timing, with visible estimated-timing fallback when alignment is unavailable. |
-| 🎞️ **Automatic B-roll** | Prefer local or online video, use short image holds, and fill remaining gaps with motion typography. |
-| ✨ **Dynamic captions** | Four visual styles, word/phrase highlights, editable groups, and SRT/ASS exports. Caption edits reuse the narration. |
-| 🎵 **Open music discovery** | Search, preview, download, and select Openverse music. CC0 by default; optional CC BY, with credits and source metadata preserved. |
-| 🎚️ **Three-source audio mixing** | Separate narration, source-audio, and BGM levels, plus automatic background ducking during speech. |
-| 🗂️ **Scene-card editing** | Replace one scene or a group of sentences, preview candidates, and choose another range from the same video. |
-| 📦 **Deliverable exports** | H.264/AAC MP4, narration/mixed MP3, SRT, and ASS; output speed applies consistently to video, audio, and captions. |
+| 🎨 **6 packaging templates & presets** | Editorial Clean, Knowledge Slides, Commerce Hook, Product Showcase, Cinema Minimal, and Paper Whiteboard (SVG stroke animation). Switch templates, fonts, 4 safe caption positions (including lower-middle above platform overlays), and sizes in 1 second, and save Creation Presets. |
+| 🔤 **Commercial-safe video font library** | 5 built-in font presets + one-click downloads for 4 SIL OFL open-source CJK fonts (Smiley Sans, LXGW WenKai, Noto Serif SC, Noto Sans SC) + custom local `.ttf/.otf/.woff2` import across both modes. |
+| 📊 **Editable Knowledge Slides across all templates** | 6 structured slide layouts (Title Card, Big Stat, Bullet List, Comparison, Process Steps, Quote Callout) editable per scene on any of the 6 templates with 1-second preview refresh. |
+| 🎥 **Talking-Head Studio & Presenter PiP** | Debounced auto-save transcript rows, modal visual overlays, instant below-preview toggle for Fullscreen / Presenter PiP (3 themes: Midnight, Whiteboard, Obsidian), and synchronized playback-rate export (MP4/SRT/ASS). |
+| 🧠 **Local AI & OpenAI-compatible APIs** | Run Qwen3.5-4B locally on CPU or connect external OpenAI-compatible LLM / VLM / TTS APIs. Supports 2×2 collage AI vision tagging (cached permanently by SHA-256) and multimodal source selection. |
+| 📁 **Folder asset groups & offline mode** | Importing a folder automatically creates a media group; prioritize a specific shoot group or enable **Local-only offline mode** to keep projects completely self-contained. |
+| 🎙️ **Narration & voice cloning** | Qwen3-TTS 1.7B generates speech locally on CPU with reusable `.qvoice` reference profiles, alongside optional external TTS providers. |
+| ⏱️ **Audio-driven timing** | Real narration duration determines scene and caption timing via SenseVoice word alignment, with visible estimated-timing fallback when alignment is unavailable. |
+| ✨ **Dynamic captions & 3-bus audio** | Word/phrase highlights, `|` manual grouping, SRT/ASS exports, Openverse CC0/CC BY music search, and automatic background ducking across narration, source audio, and BGM. |
+| 🗂️ **Scene cards & project history** | Thumbnail storyboard cards for swapping visuals, editing slides, and picking camera motion (auto/zoom/pan/static); plus a history drawer, new blank project, and one-click cache cleanup. |
+| 📦 **Deliverable exports** | H.264/AAC MP4, narration/mixed MP3, SRT, ASS, covers, and post copy; output speed applies consistently to video, audio, and captions. |
 
-AI storyboarding and multimodal analysis require Qwen3.5-4B and its matching vision projector. Missing resources trigger visible fallbacks. See [model setup](docs/building.md#本地模型与运行时).
+Local models and optional external APIs can be configured on demand in Creative Settings. See [model setup](docs/building.md#本地模型与运行时).
 
 ## Preview it. Shape it. Ship it.
 
-### Script, preview, and storyboard in one workspace
+### Script, preview, templates, and presets in one workspace
 
-Create in **9:16, 16:9, or 1:1**, inspect the result, then refine the scenes that need attention. Related sentences can share one continuous visual.
+Create in **9:16, 16:9, or 1:1**, inspect the result, and refine only the scenes that need attention. Switch across all **6 packaging templates, caption positions, and caption sizes in 1 second** without re-synthesizing narration, and save your favorite combinations as **Creation Presets**. Storyboard cards with thumbnails let you swap visuals, pick camera motion, merge adjacent sentences, or click **Edit Slide** on Knowledge Slide cards.
 
 ### Captions with a sense of rhythm
 
 ![Caption phrase grouping](docs/screenshots/captions.png)
 
-Choose commerce, commentary, minimal-brand, or info-card styling. Highlight words or phrases, and use `|` to adjust groups after generation without synthesizing the narration again.
+Caption typography adapts automatically to your chosen visual template. Highlight words or phrases and use `|` to adjust groups after generation—**refreshing the caption preview in 1 second without regenerating narration or video**.
 
 ### Discover music without leaving the project
 
@@ -106,20 +109,21 @@ Screenshots were captured from the real Windows application and a generated demo
 
 ## A local AI production stack
 
-**Local inference, optional online discovery.** Script understanding, source analysis, voice cloning, narration, and alignment run on your computer. Online media searches send search terms to their respective providers. Once models and local assets are ready, the core workflow can run offline.
+**Local-first inference, with optional external APIs.** Script understanding, source analysis, 2×2 collage library vision tagging, voice cloning, narration, and alignment can all run locally on your CPU. When you want faster cloud responses, Creative Settings lets you connect OpenAI-compatible external LLM, VLM, or TTS endpoints. Once local models and assets are ready, enable **Local-only mode** to run the entire workflow offline.
 
 | Component | Role |
 | --- | --- |
-| **Qwen3.5-4B + vision projector / llama.cpp** | Storyboarding and sampled-frame understanding of source video |
+| **Qwen3.5-4B + vision projector / llama.cpp** | Storyboarding, Knowledge Slide planning, source-video understanding, and 2×2 collage vision tagging |
+| **External OpenAI-compatible APIs (optional)** | Drop-in LLM / VLM / TTS endpoints (OpenAI, DeepSeek, OpenRouter, Ollama, etc.) |
 | **Qwen3-TTS 1.7B / native C runtime** | CPU narration and reference-voice extraction; INT8, INT4, and BF16 support |
-| **SenseVoice + Silero VAD** | Source transcription, speech segmentation, and caption alignment |
-| **Qwen3 Embedding 0.6B** | Semantic ranking of existing media names, tags, and descriptions |
-| **HyperFrames + FFmpeg** | Preview, rendering, audio mixing, and video export |
-| **SQLite + Pexels / Pixabay / Coverr / Wikimedia Commons + Openverse** | Local indexing, online visual assets, and openly licensed music |
+| **SenseVoice + Silero VAD** | Source transcription, speech segmentation, and word-level caption alignment |
+| **Qwen3 Embedding 0.6B** | Local semantic ranking across media names, manual/AI tags, and descriptions |
+| **HyperFrames + FFmpeg** | CPU-friendly vector/CSS/SVG rendering, preview, audio mixing, and video export |
+| **SQLite + Pexels / Pixabay / Coverr / Wikimedia Commons + Openverse** | Local media & folder-group indexing, online stock visuals, and openly licensed music |
 
-Current desktop distribution and launch scripts target **Windows x64**. A discrete GPU is optional; CPU processing time and memory needs depend on the models and input length. Initial model preparation and online discovery require internet access.
+Current desktop distribution and launch scripts target **Windows x64**. All packaging templates and animations use lightweight vector/CSS/SVG rendering so CPU-only machines stay responsive during preview and export.
 
-Visuals come from source footage, media libraries, online assets, and motion-graphics templates. Automatic library tags use text and rules; pixel analysis belongs to the optional multimodal source-video pipeline.
+Visuals come from source footage, local media libraries (with automatic folder grouping), online stock, and 6 motion packaging templates. Library items support rule-based and manual tags out of the box, plus optional 2×2 collage VLM tagging cached permanently by SHA-256 hash.
 
 ## Develop and build
 

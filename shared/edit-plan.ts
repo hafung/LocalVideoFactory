@@ -3,6 +3,7 @@ import { estimateDuration } from './markup.js';
 import { planSpeech } from './prosody.js';
 import { AssetGroupModeSchema, MediaSourcePolicySchema } from './library.js';
 import { CaptionPositionSchema, CaptionSizeSchema, KnowledgeSlideSchema, resolvePackagingTemplate } from './templates.js';
+import { VideoFontIdSchema } from './fonts.js';
 
 export const EDIT_PLAN_SCHEMA_VERSION = 1 as const;
 
@@ -171,7 +172,8 @@ export const EditPlanSchema = z.object({
     captionStyle: z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']),
     captionHighlight: CaptionHighlightSchema.optional(),
     captionPosition: CaptionPositionSchema.optional(),
-    captionSize: CaptionSizeSchema.optional()
+    captionSize: CaptionSizeSchema.optional(),
+    fontId: VideoFontIdSchema.optional()
   }).strict(),
   narration: z.object({
     state: z.enum(['pending', 'ready']),
@@ -273,7 +275,8 @@ export const DraftPlanRequestSchema = z.object({
   captionStyle: z.enum(['commerce-bold', 'opinion-clean', 'brand-minimal', 'info-card']).optional(),
   captionHighlight: CaptionHighlightSchema.optional(),
   captionPosition: CaptionPositionSchema.optional(),
-  captionSize: CaptionSizeSchema.optional()
+  captionSize: CaptionSizeSchema.optional(),
+  fontId: VideoFontIdSchema.optional()
 }).strict();
 
 export type DraftPlanRequest = z.infer<typeof DraftPlanRequestSchema>;
@@ -374,7 +377,8 @@ export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
       captionStyle,
       captionHighlight: input.captionHighlight,
       ...(input.captionPosition ? { captionPosition: input.captionPosition } : {}),
-      ...(input.captionSize ? { captionSize: input.captionSize } : {})
+      ...(input.captionSize ? { captionSize: input.captionSize } : {}),
+      ...(input.fontId ? { fontId: input.fontId } : {})
     },
     narration: {
       state: 'pending',

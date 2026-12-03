@@ -74,6 +74,7 @@
 
 /* Elevated modal backdrop & surface */
 .modal-backdrop {
+  z-index: 60;
   background: rgba(5, 6, 9, 0.78);
   backdrop-filter: blur(12px);
 }
@@ -954,6 +955,13 @@
   background: rgba(18, 20, 26, 0.78);
 }
 
+.preview-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .preview-template-head span {
   font-size: 12px;
   font-weight: 600;
@@ -963,6 +971,27 @@
 .preview-template-head small {
   font-size: 11px;
   color: #8f97a6;
+}
+
+.preview-template-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.preview-speed-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #aeb5c3;
+}
+
+.preview-speed-inline select {
+  height: 26px;
+  padding: 0 24px 0 8px !important;
+  font-size: 11px;
+  border-radius: 7px;
 }
 
 .media-pool-grid.is-single {
@@ -1137,6 +1166,201 @@ select optgroup {
   padding-right: 26px !important;
   background-position: right 7px center;
   background-size: 12px 12px;
+}
+
+/* M3.5: Knowledge slide card editor modal */
+.slide-editor {
+  display: grid;
+  gap: 14px;
+}
+
+.slide-editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+
+.slide-editor label {
+  display: grid;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #aeb5c2;
+}
+
+.slide-editor input,
+.slide-editor textarea {
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 9px;
+  background: #14171f;
+  color: #f3f5ef;
+  font-size: 12.5px;
+  padding: 8px 11px;
+  outline: 0;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.slide-editor input {
+  height: 36px;
+}
+
+.slide-editor textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.slide-editor input:focus,
+.slide-editor textarea:focus {
+  border-color: rgba(217, 255, 105, 0.55);
+  box-shadow: 0 0 0 3px rgba(217, 255, 105, 0.1);
+}
+
+.slide-editor-full {
+  grid-column: 1 / -1;
+}
+
+.slide-editor-list {
+  display: grid;
+  gap: 8px;
+}
+
+.slide-editor-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #aeb5c2;
+}
+
+.slide-editor-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.slide-editor-row.is-step {
+  grid-template-columns: 28px minmax(110px, 0.42fr) minmax(0, 1fr) auto;
+}
+
+.slide-row-num {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(108, 229, 255, 0.12);
+  color: #8eedff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.slide-compare-box {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.slide-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.slide-editor-footer .modal-primary {
+  padding: 0 18px;
+  height: 38px;
+  font-size: 12.5px;
+}
+
+/* Video font picker & OFL/custom font manager */
+.font-picker-field {
+  grid-column: 1 / -1;
+}
+
+.font-picker-head {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.font-manager {
+  display: grid;
+  gap: 10px;
+}
+
+.font-manager-list {
+  display: grid;
+  gap: 7px;
+}
+
+.font-manager-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(16, 18, 24, 0.78);
+}
+
+.font-manager-info {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.font-manager-info b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #f1f3ec;
+}
+
+.font-manager-info b em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #a9b1bf;
+}
+
+.font-manager-info small {
+  font-size: 11px;
+  color: #8f96a4;
+  line-height: 1.4;
+}
+
+.font-manager-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.font-manager-actions .modal-primary,
+.font-manager-actions .secondary-button {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+.font-installed-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #d9ff69;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(217, 255, 105, 0.12);
 }
 
 @media (max-width: 1100px) and (min-width: 761px) {
