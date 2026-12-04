@@ -1,6 +1,6 @@
 {
   "name": "voxweave",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "packageManager": "pnpm@10.33.0",
   "private": true,
   "description": "帧舟 FrameSkiff · Local AI video workspace for script-to-video and talking-head editing",
@@ -124,7 +124,10 @@
     },
     "asarUnpack": [
       "node_modules/koffi/**",
-      "node_modules/@koromix/koffi-*/**"
-    ]
+      "node_modules/@koromix/koffi-*/**",
+      "node_modules/@node-rs/jieba-*/**",
+      "node_modules/sherpa-onnx-win-x64/**"
+    ],
+    "afterPack": "scripts/after-pack-windows.mjs"
   }
 }

@@ -85,6 +85,14 @@ jobs:
       - run: pnpm package:win:installer
       - name: Verify packaged application contains no models
         run: node scripts/verify-offline-resources.mjs --root release/win-unpacked/resources --runtime-only
+      - name: Verify bundled VC++ runtime and unpacked native bindings
+        run: node scripts/after-pack-windows.mjs --verify-only release/win-unpacked
+      - name: Smoke-test packaged native bindings with FrameSkiff.exe
+        shell: pwsh
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & release/win-unpacked/FrameSkiff.exe -e "const { Jieba } = require('./release/win-unpacked/resources/app.asar/node_modules/@node-rs/jieba'); const { dict } = require('./release/win-unpacked/resources/app.asar/node_modules/@node-rs/jieba/dict.js'); const words = Jieba.withDict(dict).cut('帧舟视频工作台', true); if (!words.includes('视频')) throw new Error('Unexpected jieba output: ' + JSON.stringify(words)); console.log('Packaged jieba OK:', words.join('/'));"
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged native binding smoke check failed.' }
       - uses: actions/upload-artifact@v4
         with:
           name: FrameSkiff-Windows-Setup

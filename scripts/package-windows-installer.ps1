@@ -68,6 +68,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Installer runtime verification failed.' }
   $package.build.extraResources = @(@{ from = $resourceRoot; to = '.'; filter = @('**/*') })
   $package.build.directories.output = $output
+  $package.build | Add-Member -NotePropertyName afterPack -NotePropertyValue (Join-Path $PSScriptRoot 'after-pack-windows.mjs') -Force
   if ($env:LOCALAPPDATA) {
     $electronVersion = (Get-Content (Join-Path $project 'node_modules\electron\package.json') -Raw | ConvertFrom-Json).version
     $electronCache = Join-Path $env:LOCALAPPDATA 'electron\Cache'
@@ -84,6 +85,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'NSIS installer build failed.' }
   & $node (Join-Path $PSScriptRoot 'verify-offline-resources.mjs') --root (Join-Path $output 'win-unpacked\resources') --runtime-only
   if ($LASTEXITCODE -ne 0) { throw 'Packaged installer runtime verification failed.' }
+  & $node (Join-Path $PSScriptRoot 'after-pack-windows.mjs') --verify-only (Join-Path $output 'win-unpacked')
+  if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows native addon and VC++ runtime verification failed.' }
   if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw 'NSIS installer output is missing.' }
   if ((Get-Item -LiteralPath $installer).Length -ge 2GB) { throw 'Installer exceeds the GitHub release asset size limit.' }
   $hash = Get-InstallerSha256 $installer

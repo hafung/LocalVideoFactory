@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { bundleWindowsRuntimeAndVerify } from './after-pack-windows.mjs';
 
 // Run before Electron Builder archives either the portable package or the installer.
 export async function finalizeSharedCodec(root) {
@@ -21,6 +22,10 @@ export async function finalizeSharedCodec(root) {
 export default async function afterPack(context) {
   const root = path.join(context.appOutDir, 'resources');
   await finalizeSharedCodec(root);
+  if (!context?.electronPlatformName || context.electronPlatformName === 'win32') {
+    const runtime = await bundleWindowsRuntimeAndVerify(context.appOutDir);
+    console.log(`[afterPack] Bundled VC++ runtime (${runtime.bundledDlls.join(', ')}) from ${runtime.runtimeSourceDir}.`);
+  }
   const { stdout } = await promisify(execFile)(process.execPath,
     [fileURLToPath(new URL('./verify-offline-resources.mjs', import.meta.url)), '--root', root, '--write-manifest'],
     { windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
