@@ -302,6 +302,31 @@ export async function bundleWindowsRuntimeAndVerify(appOutDir, options = {}) {
   };
 }
 
+export async function smokeTestPackagedNativeBindings(appOutDir) {
+  const exe = path.join(appOutDir, 'FrameSkiff.exe');
+  const script = [
+    "const { Jieba } = require(process.env.VOXWEAVE_SMOKE_ASAR + '/node_modules/@node-rs/jieba');",
+    "const { dict } = require(process.env.VOXWEAVE_SMOKE_ASAR + '/node_modules/@node-rs/jieba/dict.js');",
+    "const words = Jieba.withDict(dict).cut('帧舟视频工作台', true);",
+    "if (!words.includes('视频')) throw new Error('Unexpected jieba output: ' + JSON.stringify(words));",
+    "console.log('Packaged jieba OK:', words.join('/'));"
+  ].join(' ');
+  const { stdout } = await execFileAsync(exe, ['-e', script], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      VOXWEAVE_SMOKE_ASAR: path.join(appOutDir, 'resources', 'app.asar')
+    },
+    windowsHide: true,
+    timeout: 30_000
+  });
+  const output = stdout.trim();
+  if (!output.includes('Packaged jieba OK:')) {
+    throw new Error(`Unexpected packaged jieba smoke output: ${output}`);
+  }
+  return output;
+}
+
 export default async function afterPack(context) {
   if (context?.electronPlatformName && context.electronPlatformName !== 'win32') return;
   const result = await bundleWindowsRuntimeAndVerify(context.appOutDir);
@@ -313,13 +338,17 @@ export default async function afterPack(context) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const verifyOnly = args.includes('--verify-only');
+  const smokeNative = args.includes('--smoke-native');
   const targetDir = args.find(arg => !arg.startsWith('--'));
   if (!targetDir) {
-    console.error('Usage: node scripts/after-pack-windows.mjs [--verify-only] <win-unpacked-dir>');
+    console.error('Usage: node scripts/after-pack-windows.mjs [--verify-only] [--smoke-native] <win-unpacked-dir>');
     process.exit(1);
   }
   const resolvedTarget = path.resolve(targetDir);
-  if (verifyOnly) {
+  if (smokeNative) {
+    const output = await smokeTestPackagedNativeBindings(resolvedTarget);
+    console.log(output);
+  } else if (verifyOnly) {
     const verified = await verifyPackagedWindowsApp(resolvedTarget);
     console.log(`Packaged Windows app verified: ${Object.keys(verified.addons).join(', ')} + VC++ runtime DLLs.`);
   } else {
