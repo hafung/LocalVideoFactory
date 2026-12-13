@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { EditPlanSchema, type EditPlan } from '../../shared/edit-plan.js';
@@ -51,7 +52,7 @@ export class EditPlanStore {
     const json = `${JSON.stringify(plan, null, 2)}\n`;
     const revisionPath = path.join(revisionsDir, `${String(plan.revision).padStart(4, '0')}.json`);
     const currentPath = path.join(projectDir, 'edit-plan.json');
-    const temporaryPath = path.join(projectDir, `.edit-plan.${process.pid}.${Date.now()}.tmp`);
+    const temporaryPath = path.join(projectDir, `.edit-plan.${process.pid}.${randomUUID()}.tmp`);
 
     try {
       await writeFile(revisionPath, json, { encoding: 'utf8', flag: 'wx' });
@@ -140,7 +141,19 @@ export class EditPlanStore {
       }
       const previewRoot = path.join(projectDir, 'preview');
       const previewEntries = await readdir(previewRoot, { withFileTypes: true }).catch(() => []);
-      const keepName = activeProject && activeProject.id === entry.name ? `r${activeProject.revision}` : undefined;
+      let keepName: string | undefined;
+      if (activeProject && activeProject.id === entry.name) {
+        const exact = `r${activeProject.revision}`;
+        if (previewEntries.some(sub => sub.isDirectory() && sub.name === exact)) {
+          keepName = exact;
+        } else {
+          // After MP4 export bumps revision without rebuilding preview, preserve the latest existing preview dir.
+          const latest = previewEntries
+            .filter(sub => sub.isDirectory() && /^r\d+$/u.test(sub.name))
+            .sort((a, b) => Number(b.name.slice(1)) - Number(a.name.slice(1)))[0];
+          keepName = latest?.name;
+        }
+      }
       for (const sub of previewEntries) {
         if (!sub.isDirectory() || sub.name === keepName) continue;
         const target = path.join(previewRoot, sub.name);

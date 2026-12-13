@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { FfprobeMediaProbe } from '../media/probe.js';
-import { alignWithSenseVoiceProcess, type SenseVoiceProcessResult } from '../alignment/sensevoice-process.js';
+import { createSenseVoiceSession, type SenseVoiceProcessResult } from '../alignment/sensevoice-process.js';
 import { verifySenseVoiceResources } from '../alignment/sensevoice.js';
 import { mixNarration } from '../media/mix.js';
 import { TalkTokenSchema, TalkRangeSchema, mergeTalkRanges, talkTimeline,
@@ -71,40 +71,54 @@ export function normalizeTalkTokens(result: SenseVoiceProcessResult, offsetMs: n
 
 export async function analyzeTalkVideo(directory: string, durationMs: number, tools: TalkMediaTools,
   signal: AbortSignal, progress: (fraction: number, message: string) => void,
-  transcribe: Transcribe = (wav, signal) => alignWithSenseVoiceProcess(tools.senseVoiceRoot, wav, undefined, undefined, signal, true)
+  transcribe?: Transcribe
 ): Promise<TalkAnalysis> {
   const media = path.join(directory, 'media'), source = path.join(media, 'source.mp4');
+  // Run FFmpeg silence detection concurrently with chunked ASR instead of serially afterward.
+  const silencePromise = run(tools.ffmpegPath, ['-nostdin', '-hide_banner', '-i', source,
+    '-vn', '-af', 'silencedetect=noise=-42dB:d=0.35', '-f', 'null', '-'],
+  { windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024 });
+  // Attach catch handler early so an early ASR error/cancel never triggers unhandled rejection.
+  silencePromise.catch(() => undefined);
+
+  const ownedSession = transcribe ? undefined : createSenseVoiceSession(tools.senseVoiceRoot);
+  const runTranscribe: Transcribe = transcribe ?? ((wav, sig) => ownedSession!.transcribe(wav, sig, true));
+
   const tokens: TalkToken[] = [], speech: TalkRange[] = [];
-  for (let offsetMs = 0; offsetMs < durationMs; offsetMs += 28000) {
-    signal.throwIfAborted();
-    progress(Math.min(.95, offsetMs / durationMs), `正在识别口播 ${Math.floor(offsetMs / 1000)} / ${Math.ceil(durationMs / 1000)} 秒…`);
-    const lengthMs = Math.min(30000, durationMs - offsetMs), last = offsetMs + lengthMs >= durationMs;
-    const chunk = path.join(media, `recognition-${offsetMs}.json`);
-    let result: SenseVoiceProcessResult | undefined;
-    try {
-      result = z.object({ tokens: z.array(z.object({ text: z.string(), startMs: z.number().nonnegative(),
-        endMs: z.number().positive().optional(), confidence: z.number().min(0).max(1).optional() })),
-      speechSegments: z.array(TalkRangeSchema) }).parse(JSON.parse(await readFile(chunk, 'utf8')));
-    } catch { /* Resume only complete, validated chunks. */ }
-    if (!result) {
-      const wav = path.join(media, 'recognition.wav');
+  try {
+    for (let offsetMs = 0; offsetMs < durationMs; offsetMs += 28000) {
+      signal.throwIfAborted();
+      progress(Math.min(.95, offsetMs / durationMs), `正在识别口播 ${Math.floor(offsetMs / 1000)} / ${Math.ceil(durationMs / 1000)} 秒…`);
+      const lengthMs = Math.min(30000, durationMs - offsetMs), last = offsetMs + lengthMs >= durationMs;
+      const chunk = path.join(media, `recognition-${offsetMs}.json`);
+      let result: SenseVoiceProcessResult | undefined;
       try {
-        await run(tools.ffmpegPath, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', String(offsetMs / 1000),
-          '-i', source, '-t', String(lengthMs / 1000), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav],
-        { windowsHide: true, signal, maxBuffer: 1024 * 1024 });
-        result = await transcribe(wav, signal);
-        if (!result.speechSegments) throw new Error('语音识别未返回语音边界，不能安全剪辑');
-        signal.throwIfAborted();
-        await writeFile(`${chunk}.tmp`, JSON.stringify({ tokens: result.tokens, speechSegments: result.speechSegments }));
-        await rename(`${chunk}.tmp`, chunk);
-      } finally { await rm(wav, { force: true }); }
+        result = z.object({ tokens: z.array(z.object({ text: z.string(), startMs: z.number().nonnegative(),
+          endMs: z.number().positive().optional(), confidence: z.number().min(0).max(1).optional() })),
+        speechSegments: z.array(TalkRangeSchema) }).parse(JSON.parse(await readFile(chunk, 'utf8')));
+      } catch { /* Resume only complete, validated chunks. */ }
+      if (!result) {
+        const wav = path.join(media, 'recognition.wav');
+        try {
+          await run(tools.ffmpegPath, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-ss', String(offsetMs / 1000),
+            '-i', source, '-t', String(lengthMs / 1000), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wav],
+          { windowsHide: true, signal, maxBuffer: 1024 * 1024 });
+          result = await runTranscribe(wav, signal);
+          if (!result.speechSegments) throw new Error('语音识别未返回语音边界，不能安全剪辑');
+          signal.throwIfAborted();
+          await writeFile(`${chunk}.tmp`, JSON.stringify({ tokens: result.tokens, speechSegments: result.speechSegments }));
+          await rename(`${chunk}.tmp`, chunk);
+        } finally { await rm(wav, { force: true }); }
+      }
+      tokens.push(...normalizeTalkTokens(result, offsetMs, lengthMs, durationMs, offsetMs === 0, last));
+      speech.push(...(result.speechSegments ?? []).map(range => ({
+        startMs: Math.max(0, offsetMs + Math.round(range.startMs)),
+        endMs: Math.min(durationMs, offsetMs + lengthMs, offsetMs + Math.round(range.endMs))
+      })).filter(range => range.endMs > range.startMs));
+      if (last) break;
     }
-    tokens.push(...normalizeTalkTokens(result, offsetMs, lengthMs, durationMs, offsetMs === 0, last));
-    speech.push(...(result.speechSegments ?? []).map(range => ({
-      startMs: Math.max(0, offsetMs + Math.round(range.startMs)),
-      endMs: Math.min(durationMs, offsetMs + lengthMs, offsetMs + Math.round(range.endMs))
-    })).filter(range => range.endMs > range.startMs));
-    if (last) break;
+  } finally {
+    ownedSession?.close();
   }
   const ordered: TalkToken[] = [];
   for (const token of tokens.sort((a, b) => a.startMs - b.startMs)) {
@@ -112,9 +126,7 @@ export async function analyzeTalkVideo(directory: string, durationMs: number, to
     if (token.endMs > startMs) ordered.push({ ...token, startMs });
   }
   progress(.96, '正在复核静音，保护语音和自然停顿…');
-  const { stderr } = await run(tools.ffmpegPath, ['-nostdin', '-hide_banner', '-i', source,
-    '-vn', '-af', 'silencedetect=noise=-42dB:d=0.35', '-f', 'null', '-'],
-  { windowsHide: true, signal, maxBuffer: 32 * 1024 * 1024 });
+  const { stderr } = await silencePromise;
   const analysis = AnalysisSchema.parse({ version: 1, tokens: ordered,
     speech: mergeTalkRanges(speech), silence: parseTalkSilence(stderr, durationMs) });
   await writeFile(path.join(media, 'analysis.json'), JSON.stringify(analysis));
@@ -146,13 +158,15 @@ async function cutTalkAudio(ffmpeg: string, output: string, spans: readonly Talk
 export async function prepareTalkVoiceAudition(project: TalkProject, directory: string, ffmpeg: string,
   { preset, atMs }: Pick<TalkVoiceAuditionRequest, 'preset' | 'atMs'>, signal?: AbortSignal): Promise<TalkVoiceAudition> {
   const timeline = talkTimeline(project);
+  if (!timeline.length) throw new Error('当前没有可试听的口播片段');
   const durationMs = timeline.at(-1)!.outputEndMs;
   const lengthMs = Math.min(durationMs, 8000);
-  const startMs = Math.min(atMs, durationMs - lengthMs), endMs = startMs + lengthMs;
+  const startMs = Math.max(0, Math.min(atMs, durationMs - lengthMs)), endMs = startMs + lengthMs;
   const spans = timeline.flatMap(span => {
     const start = Math.max(startMs, span.outputStartMs), end = Math.min(endMs, span.outputEndMs);
     return end > start ? [{ startMs: span.startMs + start - span.outputStartMs, endMs: span.startMs + end - span.outputStartMs }] : [];
   });
+  if (!spans.length) throw new Error('当前位置没有可试听的口播片段');
   const seekMs = spans[0].startMs;
   const media = path.join(directory, 'media'), workspace = await mkdtemp(path.join(media, 'audition-'));
   try {
@@ -160,8 +174,10 @@ export async function prepareTalkVoiceAudition(project: TalkProject, directory: 
     await cutTalkAudio(ffmpeg, cut, spans.map(span => ({ startMs: span.startMs - seekMs, endMs: span.endMs - seekMs })),
       path.join(media, 'source.mp4'), signal, seekMs);
     const original = path.join(workspace, 'original.wav'), enhanced = path.join(workspace, 'enhanced.wav');
-    await mixNarration(ffmpeg, cut, original, lengthMs, {}, signal);
-    await mixNarration(ffmpeg, cut, enhanced, lengthMs, { voiceEnhancement: preset }, signal);
+    await Promise.all([
+      mixNarration(ffmpeg, cut, original, lengthMs, {}, signal),
+      mixNarration(ffmpeg, cut, enhanced, lengthMs, { voiceEnhancement: preset }, signal)
+    ]);
     return {
       original: new Uint8Array(await readFile(original)).buffer,
       enhanced: new Uint8Array(await readFile(enhanced)).buffer
@@ -196,6 +212,20 @@ export async function prepareTalkAudio(project: TalkProject, directory: string, 
       '-af', 'apad', '-t', String(baseDurationMs / 1000 / rate), '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', padded],
     { windowsHide: true, signal, maxBuffer: 1024 * 1024 });
     signal?.throwIfAborted();
-    await rename(padded, output); return output;
+    await rename(padded, output);
+    // Keep only the 4 most recent cached mixes to avoid unbounded WAV bloat.
+    const mediaEntries = await readdir(media, { withFileTypes: true }).catch(() => []);
+    const mixes: Array<{ full: string; mtimeMs: number }> = [];
+    for (const entry of mediaEntries) {
+      if (!entry.isFile() || !/^mix-[\da-f]+\.wav$/iu.test(entry.name)) continue;
+      const full = path.join(media, entry.name);
+      const info = await stat(full).catch(() => undefined);
+      if (info) mixes.push({ full, mtimeMs: info.mtimeMs });
+    }
+    mixes.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    if (mixes.length > 4) {
+      await Promise.allSettled(mixes.slice(4).map(item => rm(item.full, { force: true })));
+    }
+    return output;
   } finally { await Promise.all([raw, temporary, padded].map(file => rm(file, { force: true }))); }
 }

@@ -78,7 +78,7 @@ export function LibraryPanel({ changed, initialType, initialTab = 'local', useBg
         setGroupFilter('all');
       }
       setAssignGroupId(current => {
-        if (current === '__new__') return items.length ? items[0].id : '__new__';
+        if (current === '__new__') return '__new__';
         return items.some(group => group.id === current) ? current : (items[0]?.id ?? '__new__');
       });
     }).catch(() => undefined);

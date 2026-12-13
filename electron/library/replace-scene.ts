@@ -23,8 +23,7 @@ export function applySceneChoice(plan: EditPlan, sceneId: string, choice: SceneC
     const start = choice.sourceInMs ?? 0;
     if (asset.type === 'image' && choice.sourceInMs !== undefined) throw new Error('图片不能设置视频入点');
     if (asset.type === 'video' && start + duration > asset.durationMs!) throw new Error('所选时间段超出视频时长');
-    if (targets.length === 1 && (scene.visual.assetId === asset.id || (scene.visual.type === 'source' && !!plan.input.sourceVideoPath &&
-      path.resolve(plan.input.sourceVideoPath) === path.resolve(asset.filePath)))) {
+    if (targets.length === 1 && (scene.visual.assetId === asset.id || (scene.visual.type === 'source' && isOriginalSourceAsset(plan, asset)))) {
       if (asset.type === 'image') throw new Error('这张图片已是当前画面');
       const currentStart = scene.visual.sourceInMs ?? 0;
       const currentEnd = scene.visual.sourceOutMs ?? currentStart + duration;

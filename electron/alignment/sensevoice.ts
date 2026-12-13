@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { createRequire } from 'node:module';
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import type { RecognizedToken } from './align-text.js';
@@ -31,8 +33,23 @@ export interface SenseVoiceResources {
   version: string;
 }
 
+const verifiedFileCache = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+
 async function sha256(file: string): Promise<string> {
-  return createHash('sha256').update(await readFile(file)).digest('hex');
+  const info = await stat(file);
+  const cached = verifiedFileCache.get(file);
+  if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+    return cached.sha256;
+  }
+  const digest = await new Promise<string>((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(file);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.once('error', reject);
+    stream.once('end', () => resolve(hash.digest('hex')));
+  });
+  verifiedFileCache.set(file, { size: info.size, mtimeMs: info.mtimeMs, sha256: digest });
+  return digest;
 }
 
 export async function verifySenseVoiceResources(root: string): Promise<SenseVoiceResources> {
@@ -76,19 +93,35 @@ function loadSherpa(): SherpaModule {
   return require('sherpa-onnx-node') as SherpaModule;
 }
 
+type SherpaRecognizer = Awaited<ReturnType<SherpaModule['OfflineRecognizer']['createAsync']>>;
+
 export class SenseVoiceAdapter {
+  private readonly recognizers = new Map<'zh' | 'auto', Promise<SherpaRecognizer>>();
+
   constructor(private readonly resources: SenseVoiceResources) {}
+
+  private getRecognizer(language: 'zh' | 'auto'): Promise<SherpaRecognizer> {
+    let existing = this.recognizers.get(language);
+    if (!existing) {
+      const sherpa = loadSherpa();
+      const numThreads = Math.max(2, Math.min(6, os.cpus().length || 4));
+      existing = sherpa.OfflineRecognizer.createAsync({
+        featConfig: { sampleRate: 16_000, featureDim: 80 },
+        modelConfig: {
+          senseVoice: { model: this.resources.model, language, useInverseTextNormalization: 1 },
+          tokens: this.resources.tokens, numThreads, provider: 'cpu', debug: 0
+        }
+      });
+      existing.catch(() => { this.recognizers.delete(language); });
+      this.recognizers.set(language, existing);
+    }
+    return existing;
+  }
 
   async transcribe(audioPath: string, signal?: AbortSignal): Promise<RecognizedToken[]> {
     if (signal?.aborted) throw new DOMException('字幕对齐已取消', 'AbortError');
     const sherpa = loadSherpa();
-    const recognizer = await sherpa.OfflineRecognizer.createAsync({
-      featConfig: { sampleRate: 16_000, featureDim: 80 },
-      modelConfig: {
-        senseVoice: { model: this.resources.model, language: 'zh', useInverseTextNormalization: 1 },
-        tokens: this.resources.tokens, numThreads: 4, provider: 'cpu', debug: 0
-      }
-    });
+    const recognizer = await this.getRecognizer('zh');
     if (signal?.aborted) throw new DOMException('字幕对齐已取消', 'AbortError');
     const stream = recognizer.createStream();
     // Electron's V8 memory cage rejects external native ArrayBuffers. Ask
@@ -108,9 +141,8 @@ export class SenseVoiceAdapter {
     });
   }
 
-  async speechRanges(audioPath: string): Promise<Array<{ startMs: number; endMs: number }>> {
+  private speechRangesFromWave(wave: { samples: Float32Array; sampleRate: number }): Array<{ startMs: number; endMs: number }> {
     const sherpa = loadSherpa();
-    const wave = sherpa.readWave(audioPath, false);
     const sampleRate = 16_000;
     const samples = wave.sampleRate === sampleRate ? wave.samples : resampleLinear(wave.samples, wave.sampleRate, sampleRate);
     const vad = new sherpa.Vad({
@@ -132,21 +164,22 @@ export class SenseVoiceAdapter {
     return ranges;
   }
 
+  async speechRanges(audioPath: string): Promise<Array<{ startMs: number; endMs: number }>> {
+    const sherpa = loadSherpa();
+    return this.speechRangesFromWave(sherpa.readWave(audioPath, false));
+  }
+
   async speechEndMs(audioPath: string): Promise<number | undefined> {
     return (await this.speechRanges(audioPath)).at(-1)?.endMs;
   }
 
   /** Decode detected speech only: music and silence must not become invented dialogue. */
   async transcribeSpeech(audioPath: string): Promise<{ tokens: RecognizedToken[]; speechSegments: Array<{ startMs: number; endMs: number }> }> {
-    const speechSegments = await this.speechRanges(audioPath);
-    if (!speechSegments.length) return { tokens: [], speechSegments };
     const sherpa = loadSherpa();
     const wave = sherpa.readWave(audioPath, false);
-    const recognizer = await sherpa.OfflineRecognizer.createAsync({
-      featConfig: { sampleRate: 16_000, featureDim: 80 },
-      modelConfig: { senseVoice: { model: this.resources.model, language: 'auto', useInverseTextNormalization: 1 },
-        tokens: this.resources.tokens, numThreads: 4, provider: 'cpu', debug: 0 }
-    });
+    const speechSegments = this.speechRangesFromWave(wave);
+    if (!speechSegments.length) return { tokens: [], speechSegments };
+    const recognizer = await this.getRecognizer('auto');
     const tokens: RecognizedToken[] = [];
     for (const segment of speechSegments) {
       const offsetMs = Math.max(0, segment.startMs - 80);

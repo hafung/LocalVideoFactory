@@ -149,6 +149,7 @@ export class VisionTaggingQueue {
   private controller?: AbortController;
   private activeModel?: ContentModel;
   private loop?: Promise<void>;
+  private generation = 0;
   private state: VisionTaggingProgress = {
     running: false,
     completed: 0,
@@ -230,12 +231,14 @@ export class VisionTaggingQueue {
     if (!handle) {
       throw new Error('请先在「创作设置」启用外部 VLM API，或下载本地分镜与识图模型。');
     }
-    // Dispose probe handle if a loop is already running; otherwise pass it directly to start().
-    if (this.state.running) {
+    const activeLoopRunning = Boolean(this.loop) && Boolean(this.controller) && !this.controller!.signal.aborted;
+    // Dispose probe handle if an active non-cancelled loop is already running; otherwise pass it to the next run.
+    if (activeLoopRunning) {
       handle.model.dispose();
     }
 
-    if (!this.state.running) {
+    const myGeneration = activeLoopRunning ? this.generation : ++this.generation;
+    if (!activeLoopRunning) {
       this.state = {
         running: true,
         completed: newlyCached,
@@ -262,17 +265,30 @@ export class VisionTaggingQueue {
     }
     this.options.onProgress(this.status());
 
-    if (!this.loop) {
-      this.loop = this.run(handle).finally(() => {
-        this.loop = undefined;
+    if (!activeLoopRunning) {
+      const previous = this.loop;
+      const controller = new AbortController();
+      this.controller = controller;
+      const startNext = async () => {
+        if (previous) await previous.catch(() => undefined);
+        if (this.generation !== myGeneration || controller.signal.aborted) {
+          handle.model.dispose();
+          if (this.generation === myGeneration) {
+            this.emit({ running: false, currentName: undefined, message: 'AI 识图已暂停' });
+          }
+          return;
+        }
+        await this.run(handle, controller, myGeneration);
+      };
+      const currentLoop = startNext().finally(() => {
+        if (this.loop === currentLoop) this.loop = undefined;
       });
+      this.loop = currentLoop;
     }
     return this.status();
   }
 
-  private async run(initialHandle: VisionModelHandle): Promise<void> {
-    const controller = new AbortController();
-    this.controller = controller;
+  private async run(initialHandle: VisionModelHandle, controller: AbortController, runGeneration: number): Promise<void> {
     this.activeModel = initialHandle.model;
     const { model, modelId, concurrency } = initialHandle;
     const workerCount = Math.max(1, Math.min(3, concurrency));
@@ -349,21 +365,25 @@ export class VisionTaggingQueue {
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
       const cancelled = controller.signal.aborted;
       const doneOk = Math.max(0, this.state.completed - this.state.failed);
-      this.emit({
-        running: false,
-        currentName: undefined,
-        message: cancelled
-          ? `AI 识图已暂停（已完成 ${doneOk} 条并缓存）`
-          : this.state.failed
-            ? `AI 识图完成：成功 ${doneOk} 条，失败 ${this.state.failed} 条`
-            : `AI 识图完成：已标注 ${doneOk} 条素材${this.state.cached ? `（其中 ${this.state.cached} 条命中缓存）` : ''}`
-      });
+      if (this.generation === runGeneration) {
+        this.emit({
+          running: false,
+          currentName: undefined,
+          message: cancelled
+            ? `AI 识图已暂停（已完成 ${doneOk} 条并缓存）`
+            : this.state.failed
+              ? `AI 识图完成：成功 ${doneOk} 条，失败 ${this.state.failed} 条`
+              : `AI 识图完成：已标注 ${doneOk} 条素材${this.state.cached ? `（其中 ${this.state.cached} 条命中缓存）` : ''}`
+        });
+      }
     } finally {
       model.dispose();
       if (this.activeModel === model) this.activeModel = undefined;
       if (this.controller === controller) this.controller = undefined;
-      this.pending.length = 0;
-      this.queuedIds.clear();
+      if (this.generation === runGeneration) {
+        this.pending.length = 0;
+        this.queuedIds.clear();
+      }
     }
   }
 

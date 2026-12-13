@@ -92,6 +92,15 @@ describe('AssetImporter', () => {
     expect(reimported.visualDescription).toBe('咖啡机蒸汽棒打发细腻奶泡特写。');
     expect(reimported.visualTags).toEqual(['咖啡机', '奶泡特写']);
     expect(reimported.tags).toEqual(expect.arrayContaining(['咖啡机', '奶泡特写']));
+
+    // Overwriting an existing file on disk (same filePath, new bytes/hash) updates the asset in-place without UNIQUE constraint failure.
+    const withManualTag = database.upsert({ ...reimported, manualTags: ['保留人工标签'], tags: [...reimported.tags, '保留人工标签'] });
+    await writeFile(clip1, 'video-one-edited-new-content');
+    const updated = await importer.import({ filePath: clip1, tags: [], license: { status: 'user-owned', source: 'user-import' } });
+    expect(updated.id).toBe(withManualTag.id);
+    expect(updated.fingerprint).not.toBe(withManualTag.fingerprint);
+    expect(updated.manualTags).toContain('保留人工标签');
+    expect(database.hasFilePath(clip1)).toBe(true);
     database.close();
   });
 });

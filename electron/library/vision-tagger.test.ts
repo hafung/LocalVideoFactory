@@ -146,6 +146,43 @@ describe('vision-tagger (M2 2x2 collage & permanent SQLite cache)', () => {
     await cancellable.waitIdle();
     expect(cancellable.status().running).toBe(false);
     expect(slowModel.dispose).toHaveBeenCalled();
+
+    // Immediately re-enqueueing while an in-flight model call is cancelling must NOT drop the newly queued asset.
+    let firstAborted = false;
+    let modelCalls = 0;
+    const raceQueue = new VisionTaggingQueue({
+      database,
+      ffmpegPath: () => undefined,
+      createModel: () => {
+        const idx = ++modelCalls;
+        return {
+          model: mockModel(async (_sys, _data, signal) => {
+            if (idx === 1) {
+              await new Promise((_resolve, reject) => {
+                signal?.addEventListener('abort', () => { firstAborted = true; reject(signal.reason); }, { once: true });
+                queueMicrotask(() => {
+                  raceQueue.cancel();
+                  raceQueue.enqueue({ ids: ['clip-2'] });
+                });
+              });
+              return {};
+            }
+            return { description: '重新排队后成功识别的画面。', tags: ['重排成功'] };
+          }),
+          modelId: `test-vlm-${idx}`,
+          concurrency: 1
+        };
+      },
+      onProgress: () => {},
+      imageBuilder: async () => 'data:image/jpeg;base64,MOCK'
+    });
+    raceQueue.enqueue({ ids: ['clip-1'] });
+    await raceQueue.waitIdle();
+    // Wait for the chained second loop if it started during microtask.
+    await raceQueue.waitIdle();
+    expect(firstAborted).toBe(true);
+    expect(database.byId('clip-2')?.visualDescription).toBe('重新排队后成功识别的画面。');
+    expect(database.byId('clip-2')?.visualTags).toEqual(['重排成功']);
     database.close();
   });
 });

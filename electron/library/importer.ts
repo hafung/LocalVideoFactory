@@ -98,10 +98,11 @@ export class AssetImporter {
 
   async import(inputValue: ImportAssetRequest, online?: {
     name: string; signal: AbortSignal; type: MediaAsset['type']; minDurationMs: number;
-  }): Promise<MediaAsset> {
+  }, extraAutoTags?: string[]): Promise<MediaAsset> {
     const input = ImportAssetRequestSchema.parse(inputValue);
-    await access(input.filePath);
-    const hash = await fingerprint(input.filePath, online?.signal);
+    const resolvedPath = path.resolve(input.filePath);
+    await access(resolvedPath);
+    const hash = await fingerprint(resolvedPath, online?.signal);
     const validate = (type: MediaAsset['type'], durationMs?: number) => {
       online?.signal.throwIfAborted();
       if (online && (type !== online.type || (type === 'video' && (durationMs ?? 0) < Math.max(1, online.minDurationMs))))
@@ -117,40 +118,50 @@ export class AssetImporter {
     };
     const existing = this.database.byFingerprint(hash);
     if (existing) return reuse(existing);
-    const type = mediaType(input.filePath);
-    const metadata = await this.probe.probe(input.filePath);
+    // Handle re-importing an edited/replaced file at the same filePath without hitting UNIQUE(file_path).
+    const samePathExisting = this.database.byFilePath(resolvedPath);
+    const type = mediaType(resolvedPath);
+    const metadata = await this.probe.probe(resolvedPath);
     validate(type, metadata.durationMs);
-    const id = randomUUID();
+    const id = samePathExisting?.id ?? randomUUID();
     await mkdir(this.derivedDir, { recursive: true });
     const thumbnailPath = type === 'audio' || !this.thumbnailer ? undefined : path.join(this.derivedDir, `${id}.jpg`);
     let saved = false;
     try {
-      if (thumbnailPath) await this.thumbnailer!.create(input.filePath, thumbnailPath, type);
+      if (thumbnailPath) await this.thumbnailer!.create(resolvedPath, thumbnailPath, type);
       online?.signal.throwIfAborted();
       const duplicate = this.database.byFingerprint(hash);
       if (duplicate) return reuse(duplicate);
-      const name = online?.name || path.basename(input.filePath);
-      const generated = automaticTags({ ...metadata, filePath: input.filePath, name: online?.name, type, transcript: '', license: input.license });
+      const name = online?.name || path.basename(resolvedPath);
+      const generated = automaticTags({ ...metadata, filePath: resolvedPath, name: online?.name, type, transcript: '', license: input.license });
       const cachedVision = type === 'audio' ? undefined : this.database.visionByFingerprint(hash);
       const autoTags = [...new Set([
         ...(online ? [...generated, ...input.tags] : generated),
+        ...(extraAutoTags ?? []),
         ...(cachedVision?.tags ?? [])
       ])].slice(0, 100);
+      const manualTags = online
+        ? (samePathExisting?.manualTags ?? [])
+        : [...new Set([...(samePathExisting?.manualTags ?? []), ...input.tags])];
       const asset = this.database.upsert(MediaAssetSchema.parse({
-        id, filePath: path.resolve(input.filePath), fingerprint: hash, type, name, durationMs: metadata.durationMs,
+        id, filePath: resolvedPath, fingerprint: hash, type, name, durationMs: metadata.durationMs,
         width: metadata.width, height: metadata.height, fps: metadata.fps, hasAudio: metadata.hasAudio, thumbnailPath,
-        tags: [...new Set([...input.tags, ...autoTags])], autoTags, manualTags: online ? [] : input.tags,
+        tags: [...new Set([...manualTags, ...autoTags])], autoTags, manualTags,
         ...(cachedVision ? {
           visualDescription: cachedVision.description,
           visualTags: cachedVision.tags,
           visionAnalyzedAt: cachedVision.analyzedAt
         } : {}),
-        transcript: '', license: input.license, createdAt: new Date().toISOString()
+        transcript: samePathExisting?.transcript ?? '',
+        license: samePathExisting && !online ? samePathExisting.license : input.license,
+        createdAt: samePathExisting?.createdAt ?? new Date().toISOString()
       }));
       saved = true;
       return asset;
     } finally {
-      if (!saved && thumbnailPath) await rm(thumbnailPath, { force: true }).catch(() => undefined);
+      if (!saved && thumbnailPath && thumbnailPath !== samePathExisting?.thumbnailPath) {
+        await rm(thumbnailPath, { force: true }).catch(() => undefined);
+      }
     }
   }
 
@@ -169,40 +180,48 @@ export class AssetImporter {
     const folderName = path.basename(resolvedDir) || '未命名素材组';
     const group = existingGroup ?? this.database.createOrGetGroup({ name: folderName, sourceDir: resolvedDir });
     const folderTags = cleanAutomaticTags(expandKeywords(group.name));
-    const knownIds = new Set(this.database.list(100000).map(asset => asset.id));
+    const knownIds = this.database.listAllIds();
+    const slotResults: Array<{ asset?: MediaAsset; isNew?: boolean; error?: { name: string; message: string } }> = new Array(scanned.files.length);
+
+    // Process up to 4 files concurrently for faster hashing/probing/thumbnailing while preserving output order.
+    let cursor = 0;
+    const workerCount = Math.max(1, Math.min(4, scanned.files.length));
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (cursor < scanned.files.length) {
+        const index = cursor++;
+        const filePath = scanned.files[index];
+        try {
+          const asset = await this.import(ImportAssetRequestSchema.parse({ filePath }), undefined, folderTags);
+          slotResults[index] = { asset, isNew: !knownIds.has(asset.id) };
+        } catch (error) {
+          slotResults[index] = { error: { name: path.basename(filePath), message: error instanceof Error ? error.message : String(error) } };
+        }
+      }
+    }));
+
     const assets: MediaAsset[] = [];
     const errors: Array<{ name: string; message: string }> = [];
     let addedCount = 0;
     let existingCount = 0;
-
-    for (const filePath of scanned.files) {
-      try {
-        let asset = await this.import(ImportAssetRequestSchema.parse({ filePath }));
-        const isNew = !knownIds.has(asset.id);
-        if (isNew) {
-          knownIds.add(asset.id);
-          addedCount++;
-          if (folderTags.length && folderTags.some(tag => !asset.autoTags.includes(tag))) {
-            const autoTags = [...new Set([...asset.autoTags, ...folderTags])].slice(0, 100);
-            asset = this.database.upsert({
-              ...asset,
-              autoTags,
-              tags: [...new Set([...autoTags, ...asset.manualTags])]
-            });
-          }
-        } else {
-          existingCount++;
-        }
-        assets.push(asset);
-      } catch (error) {
-        errors.push({ name: path.basename(filePath), message: error instanceof Error ? error.message : String(error) });
+    const seenInBatch = new Set<string>();
+    for (const slot of slotResults) {
+      if (!slot) continue;
+      if (slot.error) { errors.push(slot.error); continue; }
+      if (!slot.asset) continue;
+      if (slot.isNew && !seenInBatch.has(slot.asset.id)) {
+        seenInBatch.add(slot.asset.id);
+        addedCount++;
+      } else {
+        existingCount++;
       }
+      assets.push(slot.asset);
     }
 
     const updatedGroup = this.database.addAssetsToGroup(group.id, assets.map(asset => asset.id));
+    const refreshed = this.database.byIds(assets.map(asset => asset.id));
     return {
       group: updatedGroup,
-      assets: assets.map(asset => this.database.byId(asset.id) ?? asset),
+      assets: assets.map(asset => refreshed.get(asset.id) ?? asset),
       addedCount,
       existingCount,
       skippedCount: scanned.skippedCount,

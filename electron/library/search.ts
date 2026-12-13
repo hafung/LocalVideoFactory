@@ -134,8 +134,8 @@ export function searchAssets(database: LibraryDatabase, request: SearchAssetsReq
 
   const merged = new Map<string, { asset: MediaAsset; bm25: number }>(fullText.map(item => [item.asset.id, item]));
   if (expression && (queryNorm || sceneNorm || storyNorm)) {
-    for (const asset of listAll(10000)) {
-      if (merged.has(asset.id) || (!asset.manualTags.length && !asset.visualTags?.length)) continue;
+    for (const asset of database.listTaggedAssets()) {
+      if (merged.has(asset.id) || !matchesGroup(asset)) continue;
       if (directTagMatch(asset, queryNorm, sceneNorm, storyNorm, queryTermSet, isAutoSceneSearch).bonus > 0) {
         merged.set(asset.id, { asset, bm25: 0 });
       }

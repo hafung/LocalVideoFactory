@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, copyFile, link, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { EditPlan, Scene } from '../../shared/edit-plan.js';
 import { captionStates } from '../../shared/caption-highlights.js';
@@ -15,6 +15,20 @@ import { assertResolvedPlan, type PreparedComposition } from './renderer.js';
 import { defaultResolvedVideoFont, type ResolvedVideoFont } from '../../shared/fonts.js';
 
 const require = createRequire(import.meta.url);
+
+let cachedPatchedRuntime: string | undefined;
+
+async function materializeAsset(source: string, target: string): Promise<void> {
+  try { await access(target); return; } catch { /* Target not yet created. */ }
+  try { await link(source, target); }
+  catch { await copyFile(source, target); }
+}
+
+async function loadPatchedRuntime(runtimeSource: string): Promise<string> {
+  if (cachedPatchedRuntime) return cachedPatchedRuntime;
+  cachedPatchedRuntime = patchRuntimeDuration(await readFile(runtimeSource, 'utf8'));
+  return cachedPatchedRuntime;
+}
 
 export type AssetPathResolver = (assetId: string) => Promise<string> | string;
 export type FontResolver = (fontId?: string) => ResolvedVideoFont;
@@ -405,19 +419,20 @@ export async function compileFixedTemplate(
   if (font.fontFilePath) {
     const ext = safeExtension(font.fontFilePath);
     fontAssetRel = `assets/video-font${ext}`;
-    fontCopyTasks.push(copyFile(font.fontFilePath, path.join(workspace, fontAssetRel)));
+    fontCopyTasks.push(materializeAsset(font.fontFilePath, path.join(workspace, fontAssetRel)));
   }
 
   const runtimeSource = require.resolve('@hyperframes/core/runtime');
   const gsapSource = require.resolve('gsap/dist/gsap.min.js');
-  await Promise.all([
-    readFile(runtimeSource, 'utf8').then(runtime => writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), patchRuntimeDuration(runtime))),
-    copyFile(gsapSource, path.join(workspace, 'gsap.min.js')),
-    copyFile(plan.narration.audioPath, path.join(assetsDir, `narration${safeExtension(plan.narration.audioPath)}`)),
+  const baseTasks: Promise<unknown>[] = [
+    loadPatchedRuntime(runtimeSource).then(runtime => writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), runtime)),
+    materializeAsset(gsapSource, path.join(workspace, 'gsap.min.js')),
+    materializeAsset(plan.narration.audioPath, path.join(assetsDir, `narration${safeExtension(plan.narration.audioPath)}`)),
     ...fontCopyTasks
-  ]);
+  ];
 
   const copied = new Map<string, string>();
+  const visualMaterializeTasks: Promise<unknown>[] = [];
   const visuals: string[] = [];
   const kinetics: string[] = [];
   for (let index = 0; index < plan.scenes.length; index++) {
@@ -444,7 +459,7 @@ export async function compileFixedTemplate(
     if (!relative) {
       const source = await resolveAsset(assetId);
       relative = `assets/visual-${copied.size + 1}${safeExtension(source)}`;
-      await copyFile(source, path.join(workspace, relative));
+      visualMaterializeTasks.push(materializeAsset(source, path.join(workspace, relative)));
       copied.set(assetId, relative);
     }
     const tag = scene.visual.type === 'image' ? 'img' : 'video';
@@ -454,6 +469,7 @@ export async function compileFixedTemplate(
     visuals.push(`<${tag} id="visual-${index}" class="clip visual ${scene.visual.fit}" src="./${escapeHtml(relative)}" preload="auto" data-start="${seconds(scene.startMs / rate)}" data-duration="${seconds((plan.scenes[last].endMs - scene.startMs) / rate)}"${mediaStart}${motionAttr} data-track-index="1"${mediaAttributes}></${tag}>`);
     index = last;
   }
+  await Promise.all([...baseTasks, ...visualMaterializeTasks]);
 
   const durationSeconds = seconds(plan.narration.durationMs / rate);
   const narrationName = `narration${safeExtension(plan.narration.audioPath)}`;
@@ -477,7 +493,7 @@ window.__timelines["voxweave-kinetics"]=timedLayer("#kinetic-layer>[data-animate
 window.__timelines["voxweave-chrome"]=chromeTimeline(${durationSeconds});
 window.__timelines["voxweave-captions"]=timedLayer("#caption-layer>[data-animate-start]",${durationSeconds});
 window.__timelines["voxweave-root"]=rootTimeline(${durationSeconds});</script>
-<script src="./hyperframe.runtime.iife.js"></script></body></html>`;
+<script src="./hyperframe.runtime.iife.js"></script><script>window.addEventListener("load",function(){if(window.parent===window)return;var d=Number("${durationSeconds}")||0;if(d<=0)return;setTimeout(function(){window.parent.postMessage({source:"hf-preview",type:"ready"},"*");window.parent.postMessage({source:"hf-preview",type:"timeline",durationSeconds:d,durationInFrames:Math.max(1,Math.ceil(d*30)),compositionWidth:${plan.canvas.width},compositionHeight:${plan.canvas.height}},"*");},20);});</script></body></html>`;
   const entryPath = path.join(workspace, 'index.html');
   await writeFile(entryPath, html, 'utf8');
   await writeFile(path.join(workspace, 'composition.json'), `${JSON.stringify({

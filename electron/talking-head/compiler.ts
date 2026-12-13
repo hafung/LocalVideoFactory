@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdir, copyFile, link, access, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, copyFile, link, access, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   defaultTalkFraming,
@@ -21,10 +22,40 @@ const sec = (time: number) => (time / 1000).toFixed(3);
 export interface TalkAsset { filePath: string; type: 'image' | 'video' | 'audio'; durationMs?: number }
 export type TalkAssetResolver = (id: string) => TalkAsset;
 
+let cachedTalkRuntime: string | undefined;
+
+async function loadTalkRuntime(): Promise<string> {
+  if (cachedTalkRuntime) return cachedTalkRuntime;
+  let runtime = await readFile(require.resolve('@hyperframes/core/runtime'), 'utf8');
+  const floor = 'Math.max(1,k||1,A??0)';
+  if (runtime.split(floor).length !== 2) throw new Error('渲染运行库已变化，请更新口播时长适配');
+  cachedTalkRuntime = runtime.replace(floor, 'Math.max(1/30,k||1/30,A??0)');
+  return cachedTalkRuntime;
+}
+
 async function materialize(source: string, target: string): Promise<void> {
   try { await access(target); return; } catch { /* New workspace. */ }
   // All source files are immutable derived assets, never user input files.
   try { await link(source, target); } catch { await copyFile(source, target); }
+}
+
+/** Snapshot an external library overlay once per file stamp into media/overlay-cache/, then hardlink into previews. */
+async function materializeOverlay(directory: string, assetId: string, sourcePath: string, extension: string, target: string): Promise<void> {
+  const info = await stat(sourcePath).catch(() => undefined);
+  if (!info?.isFile()) {
+    await copyFile(sourcePath, target);
+    return;
+  }
+  const cacheDir = path.join(directory, 'media', 'overlay-cache');
+  await mkdir(cacheDir, { recursive: true });
+  const key = createHash('sha256').update(`${assetId}:${info.size}:${info.mtimeMs}`).digest('hex').slice(0, 20);
+  const snapshot = path.join(cacheDir, `ov-${key}${extension}`);
+  try {
+    await access(snapshot);
+  } catch {
+    await copyFile(sourcePath, snapshot);
+  }
+  await materialize(snapshot, target);
 }
 
 function graphic(overlay: TalkOverlay, startMs: number, endMs: number, id: string): string {
@@ -39,8 +70,8 @@ interface TalkSlideBlock {
   text: string;
 }
 
-function buildTalkSlideBlocks(project: TalkProject, durationMs: number): TalkSlideBlock[] {
-  const cues = talkOutputCaptions(project).filter(cue => cue.text.trim());
+function buildTalkSlideBlocks(project: TalkProject, durationMs: number, outputCaptions: ReturnType<typeof talkOutputCaptions>): TalkSlideBlock[] {
+  const cues = outputCaptions.filter(cue => cue.text.trim());
   if (!cues.length) {
     return [{ startMs: 0, endMs: durationMs, text: project.source.name.replace(/\.[^.]+$/u, '') || '核心讲解' }];
   }
@@ -107,15 +138,12 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
     const ext = path.extname(font.fontFilePath).toLowerCase();
     const safeExt = /^\.[a-z0-9]{1,8}$/u.test(ext) ? ext : '.ttf';
     fontAssetRel = `assets/video-font${safeExt}`;
-    fontCopyTasks.push(copyFile(font.fontFilePath, path.join(workspace, fontAssetRel)));
+    fontCopyTasks.push(materialize(font.fontFilePath, path.join(workspace, fontAssetRel)));
   }
-  let runtime = await readFile(require.resolve('@hyperframes/core/runtime'), 'utf8');
-  const floor = 'Math.max(1,k||1,A??0)';
-  if (runtime.split(floor).length !== 2) throw new Error('渲染运行库已变化，请更新口播时长适配');
-  runtime = runtime.replace(floor, 'Math.max(1/30,k||1/30,A??0)');
+  const runtime = await loadTalkRuntime();
   await Promise.all([
     writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), runtime),
-    copyFile(require.resolve('gsap/dist/gsap.min.js'), path.join(workspace, 'gsap.min.js')),
+    materialize(require.resolve('gsap/dist/gsap.min.js'), path.join(workspace, 'gsap.min.js')),
     materialize(path.join(directory, 'media', 'source.mp4'), path.join(assets, 'source.mp4')),
     materialize(audioPath, path.join(assets, 'voice.wav')),
     ...fontCopyTasks
@@ -130,7 +158,9 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
 
   const base = spans.map((span, index) => `<video id="source-${index}" class="clip base${presenter ? ' presenter-pip' : ''}" src="./assets/source.mp4" muted playsinline preload="auto"${rateAttr} data-start="${sec(span.outputStartMs / rate)}" data-duration="${sec((span.outputEndMs - span.outputStartMs) / rate)}" data-media-start="${sec(span.startMs)}" data-track-index="${presenter ? 4 : 1}"></video>`).join('\n');
 
-  const slideBlocks = presenter ? buildTalkSlideBlocks(project, rawDurationMs) : [];
+  // Compute output captions ONCE even when both presenter slides and caption layer are enabled.
+  const outputCaptions = (presenter || project.captions.enabled) ? talkOutputCaptions(project) : [];
+  const slideBlocks = presenter ? buildTalkSlideBlocks(project, rawDurationMs, outputCaptions) : [];
   const slidesMarkup = presenter
     ? slideBlocks.map((block, index) => renderTalkSlide(
         deriveKnowledgeSlide(block.text, { index, totalScenes: slideBlocks.length }),
@@ -143,6 +173,7 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
     : '';
 
   const overlays: string[] = [], copied = new Map<string, string>();
+  const overlayTasks: Promise<unknown>[] = [];
   let overlayIndex = 0;
   for (const overlay of project.overlays.filter(overlay => overlay.enabled)) {
     const cue = project.cues.find(cue => cue.id === overlay.cueId)!;
@@ -155,8 +186,8 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
         const extension = path.extname(asset.filePath).toLowerCase();
         if (!/^\.[a-z0-9]{1,8}$/u.test(extension)) throw new Error('增强素材扩展名无效');
         relative = `overlay-${copied.size + 1}${extension}`;
-        // Imported library originals may be changed externally: snapshot them for this revision.
-        await copyFile(asset.filePath, path.join(assets, relative)); copied.set(overlay.assetId, relative);
+        overlayTasks.push(materializeOverlay(directory, overlay.assetId, asset.filePath, extension, path.join(assets, relative)));
+        copied.set(overlay.assetId, relative);
       }
     }
     for (const span of spans) {
@@ -175,7 +206,8 @@ export async function compileTalkTemplate(project: TalkProject, directory: strin
       }
     }
   }
-  const captionEntries = project.captions.enabled ? talkOutputCaptions(project).flatMap(cue => talkCaptionStates(cue, project.captions).map((state, index) => {
+  if (overlayTasks.length) await Promise.all(overlayTasks);
+  const captionEntries = project.captions.enabled ? outputCaptions.flatMap(cue => talkCaptionStates(cue, project.captions).map((state, index) => {
     const chars = Array.from(cue.text), boundaries = [...new Set([0, chars.length, state.visibleEnd,
       state.activeStart ?? 0, state.activeEnd ?? 0])].sort((a, b) => a - b);
     const text = boundaries.slice(0, -1).map((start, index) => {
@@ -275,7 +307,7 @@ ${base}
 function timedLayer(selector){const tl=gsap.timeline({paused:true});for(const el of document.querySelectorAll(selector)){const start=Number(el.dataset.animateStart),length=Number(el.dataset.animateDuration);tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);for(const item of el.querySelectorAll("[data-reveal]")){const order=Number(item.dataset.reveal)||0;const off=Math.min(length*0.3,order*0.09);const dur=Math.max(0.16,Math.min(0.4,length*0.3));tl.fromTo(item,{autoAlpha:0,y:18},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},start+off)}const steps=el.querySelectorAll("[data-step-reveal]");if(steps.length){const span=Math.max(0.2,length*0.56);const gap=steps.length>1?Math.min(0.45,span/steps.length):0;const dur=Math.max(0.18,Math.min(0.38,length*0.28));steps.forEach((item,idx)=>{const at=start+0.12+idx*gap;tl.fromTo(item,{autoAlpha:0,y:20},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},Math.min(start+Math.max(0,length-dur),at))})}for(const bar of el.querySelectorAll("[data-grow-x]")){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:Math.min(0.45,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const bar of el.querySelectorAll("[data-grow-y]")){tl.fromTo(bar,{scaleY:0},{scaleY:1,duration:Math.min(0.45,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const p of el.querySelectorAll(".sketch path,.slide-draw")){tl.fromTo(p,{strokeDasharray:1,strokeDashoffset:1},{strokeDashoffset:0,duration:Math.min(.7,length),ease:"none",immediateRender:false},start)}tl.set(el,{autoAlpha:0},start+length)}tl.set({}, {}, ${sec(durationMs)});return tl}
 ${presenter ? `const slideTl=timedLayer(".talk-slide[data-animate-start]");const pBar=document.querySelector("[data-talk-progress]");if(pBar){slideTl.fromTo(pBar,{scaleX:0},{scaleX:1,duration:${sec(durationMs)},ease:"none"},0)}window.__timelines["talk-slides"]=slideTl;` : ''}
 window.__timelines["talk-overlays"]=timedLayer(".graphic[data-animate-start]");window.__timelines["talk-captions"]=timedLayer(".caption[data-animate-start]");const tl=gsap.timeline({paused:true});tl.set({}, {}, ${sec(durationMs)});window.__timelines["talk-root"]=tl;
-</script><script src="./hyperframe.runtime.iife.js"></script></body></html>`;
+</script><script src="./hyperframe.runtime.iife.js"></script><script>window.addEventListener("load",function(){if(window.parent===window)return;var d=Number("${sec(durationMs)}")||0;if(d<=0)return;setTimeout(function(){window.parent.postMessage({source:"hf-preview",type:"ready"},"*");window.parent.postMessage({source:"hf-preview",type:"timeline",durationSeconds:d,durationInFrames:Math.max(1,Math.ceil(d*30)),compositionWidth:${width},compositionHeight:${height}},"*");},20);});</script></body></html>`;
   const entryUrl = path.join(workspace, 'index.html');
   await writeFile(entryUrl, html);
   return { entryUrl, workspace, durationMs };

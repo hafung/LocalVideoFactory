@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { access, copyFile, mkdir, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { CaptionCue, EditPlan } from '../../shared/edit-plan.js';
 import { composeSpeechWav } from '../../shared/wav.js';
@@ -90,7 +90,14 @@ export class NarrationService {
       if (signal?.aborted) throw abortError();
       const key = narrationCacheKey(chunk.text, plan.narration.voiceId, voice);
       const cached = path.join(this.options.cacheDir, `${key}.wav`);
-      if (!await exists(cached)) {
+      const validCached = async () => {
+        const info = await stat(cached).catch(() => undefined);
+        if (!info?.isFile() || info.size <= 44) return false;
+        const meta = await this.options.probe.probe(cached).catch(() => undefined);
+        return Boolean(meta?.durationMs);
+      };
+      if (!await validCached()) {
+        await rm(cached, { force: true }).catch(() => undefined);
         const pending = path.join(this.options.cacheDir, `.${key}.${randomUUID()}.wav`);
         try {
           await this.options.synthesizer.synthesize({
@@ -101,9 +108,11 @@ export class NarrationService {
             signal
           });
           if (signal?.aborted) throw abortError();
-          try { await copyFile(pending, cached, 1); } catch (error) {
+          try {
+            await rename(pending, cached);
+          } catch (error) {
             const code = error instanceof Error && 'code' in error ? error.code : undefined;
-            if (code !== 'EEXIST') throw error;
+            if (code !== 'EEXIST' && code !== 'EPERM' && !await exists(cached)) throw error;
           }
         } finally { await rm(pending, { force: true }); }
       }

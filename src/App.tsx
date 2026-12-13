@@ -6,7 +6,7 @@ import { ModelProgress } from './ModelProgress';
 import { Modal } from './Modal';
 import { ScenePicker } from './ScenePicker';
 import { SlideEditorModal } from './SlideEditorModal';
-import { patchHyperframesPlayer } from './fix-player-icon';
+import { SeamlessPreviewPlayer } from './SeamlessPreviewPlayer';
 import { PublishPanel } from './PublishPanel';
 import type { HyperframesPlayer } from '@hyperframes/player';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -228,7 +228,8 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const [replacingScene, setReplacingScene] = useState<string>();
   const [candidateSceneId, setCandidateSceneId] = useState<string>();
   const [editingSlideSceneId, setEditingSlideSceneId] = useState<string>();
-  const playerRef = useRef<HyperframesPlayer>(null);
+  const playerRef = useRef<HyperframesPlayer | null>(null);
+  const previewQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const finishedExport = useRef<string | undefined>(undefined);
 
   async function refreshModelSettings() {
@@ -372,18 +373,9 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     });
   }, []);
 
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    const cleanupPatch = patchHyperframesPlayer(player, true);
-    const ready = () => { player.playbackRate = 1; setPreviewError(undefined); };
-    const failed = (event: Event) => setPreviewError((event as CustomEvent<{ message?: string }>).detail?.message ?? '预览加载失败');
-    player.addEventListener('ready', ready); player.addEventListener('error', failed);
-    return () => { player.removeEventListener('ready', ready); player.removeEventListener('error', failed); cleanupPatch(); };
-  }, [preview?.entryUrl]);
-
   const estimatedSeconds = useMemo(() => estimateDuration(script), [script]);
-  const working = Boolean(jobId) || exportPending || Boolean(exportJob) || bgmBusy || generatePending || captionBusy || templateBusy;
+  // Only heavy blocking jobs lock all three columns; lightweight template/caption/audio updates serialize silently without dimming the UI.
+  const working = Boolean(jobId) || exportPending || Boolean(exportJob) || generatePending;
   const activeTemplate = resolvePackagingTemplate(templateId, captionStyle);
   const planTemplateId = plan ? resolvePackagingTemplate(plan.template.id, plan.template.captionStyle).id : undefined;
   const usingExternalTts = Boolean(externalTts?.enabled);
@@ -456,6 +448,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     bgm: { enabled: !!bgmAsset, assetId: bgmAsset || undefined, volume: bgmVolume, ducking: bgmDucking },
     audio: { narrationVolume, originalEnabled: !!sourceVideoPath && originalEnabled, originalVolume, originalDucking }
   });
+  const assetById = useMemo(() => new Map(assets.map(asset => [asset.id, asset])), [assets]);
   const sourceAsset = sourceVideoPath ? assets.find(asset => asset.filePath === sourceVideoPath) : undefined;
   const activeStage = stages.findIndex(stage => stage.phase === progress?.phase);
   const originalVideoDurationMs = plan?.input.sourceVideoPath
@@ -473,14 +466,14 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       return;
     }
     if (modelsBlocked) return;
-    if (plan && preview && !compositionDirty && !audioDirty && templateDirty) {
-      await applyTemplate(templateId, captionStyle, captionPosition, captionSize, fontId);
+    if (plan && preview && !compositionDirty && (audioDirty || templateDirty)) {
+      if (audioDirty) await applyAudio();
+      if (templateDirty) await applyTemplate(templateId, captionStyle, captionPosition, captionSize, fontId);
       return;
     }
-    if (plan && preview && !compositionDirty && audioDirty) { await applyAudio(); return; }
     if (!usingExternalTts && status.state === 'missing') { openDialog('settings'); return; }
     setGeneratePending(true);
-    setPreviewError(undefined); setPreview(undefined); setPlan(undefined);
+    setPreviewError(undefined);
     setExportProgress(undefined);
     setProgress({ jobId: 'pending', phase: 'drafting', progress: 0.01, message: '正在创建本地工程…' });
     try {
@@ -504,6 +497,12 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setTemplateError('');
   }
 
+  function enqueuePreviewMutation<T>(task: () => Promise<T>): Promise<T> {
+    const chained = previewQueueRef.current.catch(() => undefined).then(task);
+    previewQueueRef.current = chained;
+    return chained;
+  }
+
   async function applyTemplate(
     nextId: PackagingTemplateId,
     nextCaptionStyle?: GenerateCompositionRequest['captionStyle'],
@@ -519,20 +518,23 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setCaptionSize(nextCaptionSize);
     setFontId(nextFontId);
     setTemplateError('');
-    if (!plan || !api()?.updateTemplate) return;
+    const targetPlanId = plan?.id;
+    if (!targetPlanId || !api()?.updateTemplate) return;
     setTemplateBusy(true);
     try {
-      const result = await api()!.updateTemplate(plan.id, {
-        templateId: next.id,
-        captionStyle: chosenCaption,
-        captionPosition: nextCaptionPosition,
-        captionSize: nextCaptionSize,
-        fontId: nextFontId
+      await enqueuePreviewMutation(async () => {
+        const result = await api()!.updateTemplate(targetPlanId, {
+          templateId: next.id,
+          captionStyle: chosenCaption,
+          captionPosition: nextCaptionPosition,
+          captionSize: nextCaptionSize,
+          fontId: nextFontId
+        });
+        setPlan(result.plan);
+        setPreview(result.preview);
+        setPreviewError(undefined);
+        setExportProgress(undefined);
       });
-      setPlan(result.plan);
-      setPreview(result.preview);
-      setPreviewError(undefined);
-      setExportProgress(undefined);
     } catch (error) {
       setTemplateError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -668,12 +670,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   }
 
   async function applyCaptions(edits?: Array<{ cueId: string; text: string }>) {
-    if (!plan || !api()) return;
+    const targetPlanId = plan?.id;
+    if (!targetPlanId || !api()) return;
     setCaptionBusy(true); setCaptionError('');
     try {
-      const result = await api()!.updateCaptions(plan.id, { mode: edits ? 'phrase' : captionHighlight, edits });
-      setPlan(result.plan); setPreview(result.preview); setCaptionHighlight(result.plan.template.captionHighlight ?? 'word');
-      setCaptionEditor(false); setCaptionEdits({});
+      await enqueuePreviewMutation(async () => {
+        const result = await api()!.updateCaptions(targetPlanId, { mode: edits ? 'phrase' : captionHighlight, edits });
+        setPlan(result.plan); setPreview(result.preview); setCaptionHighlight(result.plan.template.captionHighlight ?? 'word');
+        setCaptionEditor(false); setCaptionEdits({});
+      });
     } catch (error) { setCaptionError(error instanceof Error ? error.message : String(error)); }
     finally { setCaptionBusy(false); }
   }
@@ -702,11 +707,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
   async function applyAudio(rate = playbackRate) {
     if (!projectId) return;
+    setPlaybackRate(rate);
     setBgmBusy(true);
     try {
-      const result = await api()!.updateAudio(projectId, { ...audioSettings(), playbackRate: rate });
-      setPlaybackRate(rate);
-      setPlan(result.plan); setPreview(result.preview); setPreviewError(undefined); setExportProgress(undefined);
+      const targetId = projectId;
+      const settings = { ...audioSettings(), playbackRate: rate };
+      await enqueuePreviewMutation(async () => {
+        const result = await api()!.updateAudio(targetId, settings);
+        setPlan(result.plan); setPreview(result.preview); setPreviewError(undefined); setExportProgress(undefined);
+      });
     } catch (error) { setPreviewError(error instanceof Error ? error.message : String(error)); }
     finally { setBgmBusy(false); }
   }
@@ -714,6 +723,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     if (!projectId || needsGeneration) return;
     setExportPending(true); setExportProgress(undefined);
     try {
+      await previewQueueRef.current.catch(() => undefined);
       const result = await api()!.exportVideo(projectId, draft);
       if (result && result.jobId !== finishedExport.current) setExportJob(result.jobId);
     }
@@ -725,6 +735,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     if (!projectId) return;
     setExportPending(true); setExportProgress(undefined);
     try {
+      await previewQueueRef.current.catch(() => undefined);
       const result = await api()!.exportArtifact(projectId, kind);
       if (result) setExportProgress({ jobId: '', phase: 'complete', progress: 1, message: '文件已导出', outputPath: result.outputPath });
     } catch (error) { setExportProgress({ jobId: '', phase: 'error', progress: 0, message: error instanceof Error ? error.message : String(error) }); }
@@ -1323,14 +1334,22 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
         <div className="primary-row">
           {jobId && <button className="cancel-button" onClick={() => api()?.cancelComposition(jobId)}><Square size={14} fill="currentColor"/> 取消生成</button>}
-          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || modelsBlocked || !script.trim()} onClick={() => void generate()}><WandSparkles size={18}/>{modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : templateBusy ? '正在切换模板…' : bgmBusy ? '正在应用音轨…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
+          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || modelsBlocked || !script.trim()} onClick={() => void generate()}><WandSparkles size={18}/>{modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
         </div>
       </section>
 
       <section className="preview-pane" aria-labelledby="preview-title">
         <div className="preview-heading"><div><span>PREVIEW</span><h2 id="preview-title">成片预览</h2></div>{plan && <span className="revision">R{plan.revision} · {plan.scenes.length} 个分镜</span>}</div>
         <div className={`preview-stage ${preview ? 'ready' : ''}`} style={preview ? { aspectRatio: `${preview.width}/${preview.height}` } : undefined}>
-          {preview ? <hyperframes-player key={preview.entryUrl} ref={playerRef} src={preview.entryUrl} width={preview.width} height={preview.height} controls/>
+          {preview ? <SeamlessPreviewPlayer
+              src={preview.entryUrl}
+              projectId={plan?.id}
+              width={preview.width}
+              height={preview.height}
+              playerRef={playerRef}
+              onReady={() => setPreviewError(undefined)}
+              onError={setPreviewError}
+            />
             : <div className="empty-preview"><span><Film size={29}/></span><h3>{working ? '正在编织画面' : '等待第一条成片'}</h3><p>{working ? '旁白生成后，画面与字幕会出现在这里。' : '输入文案即可开始；不添加素材也会自动配画面。'}</p></div>}
         </div>
         {previewError && <div className="preview-error" role="alert"><span>{previewError}</span><button onClick={() => setPreview(value => value ? { ...value, entryUrl: `${value.entryUrl}?retry=${Date.now()}` } : value)}><RefreshCw size={14}/> 重试加载</button></div>}
@@ -1345,7 +1364,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           <div className="preview-template-head">
             <span>包装模板</span>
             <div className="preview-template-right">
-              {templateBusy && <small>正在切换…</small>}
+              {(templateBusy || bgmBusy) && <small>同步预览…</small>}
               <label className="preview-speed-inline" title="预览与导出同步使用相同倍速">
                 <span>倍速</span>
                 <select aria-label="成片倍速" value={playbackRate} disabled={working || !!replacingScene || compositionDirty} onChange={event => void applyAudio(Number(event.target.value))}>
@@ -1357,7 +1376,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           </div>
           <div className="template-pill-row">
             {PACKAGING_TEMPLATES.map(item => <button key={item.id} type="button"
-              className={`template-pill ${planTemplateId === item.id ? 'is-active' : ''}`}
+              className={`template-pill ${templateId === item.id ? 'is-active' : ''}`}
               disabled={working || !!replacingScene}
               title={item.summary}
               onClick={() => void applyTemplate(item.id)}>
@@ -1398,7 +1417,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       {plan && <aside className="storyboard" aria-label="分镜列表">
         <div className="storyboard-title"><span>分镜卡片</span></div>
         <div className="scene-list">{plan.scenes.map((scene, index) => {
-          const boundAsset = scene.visual.assetId ? assets.find(asset => asset.id === scene.visual.assetId) : undefined;
+          const boundAsset = scene.visual.assetId ? assetById.get(scene.visual.assetId) : undefined;
           return <article key={scene.id} className="scene-card">
             <span className="scene-number">{String(index + 1).padStart(2, '0')}</span>
             <span className={`scene-type ${boundAsset?.thumbnailPath ? 'has-thumb' : ''}`}>

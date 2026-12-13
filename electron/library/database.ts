@@ -27,12 +27,13 @@ export interface CachedVisionRecord {
 }
 
 function fromRow(row: AssetRow, groupIds?: string[]): MediaAsset {
+  const parsedTags = JSON.parse(row.tags_json) as string[];
   return MediaAssetSchema.parse({
     id: row.id, filePath: row.file_path, fingerprint: row.fingerprint, type: row.type, name: row.name,
     durationMs: row.duration_ms ?? undefined, width: row.width ?? undefined, height: row.height ?? undefined,
     fps: row.fps ?? undefined, hasAudio: Boolean(row.has_audio), thumbnailPath: row.thumbnail_path ?? undefined,
-    tags: JSON.parse(row.tags_json), transcript: row.transcript, license: JSON.parse(row.license_json), createdAt: row.created_at,
-    manualTags: JSON.parse(row.tags_json), ...JSON.parse(row.metadata_json || '{}'),
+    tags: parsedTags, transcript: row.transcript, license: JSON.parse(row.license_json), createdAt: row.created_at,
+    manualTags: parsedTags, ...JSON.parse(row.metadata_json || '{}'),
     ...(groupIds && groupIds.length ? { groupIds } : {})
   });
 }
@@ -56,6 +57,8 @@ function normalizeDir(dir: string): string {
 
 export class LibraryDatabase {
   readonly sqlite: DatabaseSync;
+  private mutationVersion = 0;
+  private taggedCache?: { version: number; assets: MediaAsset[] };
 
   constructor(file: string) {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -136,14 +139,18 @@ export class LibraryDatabase {
   private groupMapFor(assetIds: string[]): Map<string, string[]> {
     const map = new Map<string, string[]>();
     if (!assetIds.length) return map;
-    const rows = this.sqlite.prepare('SELECT asset_id, group_id FROM asset_group_members ORDER BY added_at ASC')
-      .all() as Array<{ asset_id: string; group_id: string }>;
-    const wanted = new Set(assetIds);
-    for (const row of rows) {
-      if (!wanted.has(row.asset_id)) continue;
-      const list = map.get(row.asset_id);
-      if (list) list.push(row.group_id);
-      else map.set(row.asset_id, [row.group_id]);
+    const unique = [...new Set(assetIds)];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const batch = unique.slice(offset, offset + 500);
+      const placeholders = batch.map(() => '?').join(',');
+      const rows = this.sqlite.prepare(
+        `SELECT asset_id, group_id FROM asset_group_members WHERE asset_id IN (${placeholders}) ORDER BY added_at ASC`
+      ).all(...batch) as Array<{ asset_id: string; group_id: string }>;
+      for (const row of rows) {
+        const list = map.get(row.asset_id);
+        if (list) list.push(row.group_id);
+        else map.set(row.asset_id, [row.group_id]);
+      }
     }
     return map;
   }
@@ -237,6 +244,7 @@ export class LibraryDatabase {
 
   deleteGroup(id: string): void {
     this.sqlite.prepare('DELETE FROM asset_groups WHERE id=?').run(id);
+    this.mutationVersion++;
   }
 
   addAssetsToGroup(groupId: string, assetIds: string[], now = new Date()): AssetGroup {
@@ -252,6 +260,7 @@ export class LibraryDatabase {
       }
       this.sqlite.prepare('UPDATE asset_groups SET updated_at=? WHERE id=?').run(timestamp, groupId);
       this.sqlite.exec('COMMIT');
+      this.mutationVersion++;
     } catch (error) {
       this.sqlite.exec('ROLLBACK');
       throw error;
@@ -269,6 +278,7 @@ export class LibraryDatabase {
       for (const assetId of assetIds) remove.run(groupId, assetId);
       this.sqlite.prepare('UPDATE asset_groups SET updated_at=? WHERE id=?').run(timestamp, groupId);
       this.sqlite.exec('COMMIT');
+      this.mutationVersion++;
     } catch (error) {
       this.sqlite.exec('ROLLBACK');
       throw error;
@@ -335,6 +345,7 @@ export class LibraryDatabase {
           indexSearchText([asset.transcript, asset.visualDescription].filter(Boolean).join(' '))
         );
       this.sqlite.exec('COMMIT');
+      this.mutationVersion++;
       return asset;
     } catch (error) {
       this.sqlite.exec('ROLLBACK');
@@ -347,9 +358,61 @@ export class LibraryDatabase {
     return row ? this.hydrateRows([row])[0] : undefined;
   }
 
+  byIds(ids: string[]): Map<string, MediaAsset> {
+    const result = new Map<string, MediaAsset>();
+    if (!ids.length) return result;
+    const unique = [...new Set(ids)];
+    const rows: AssetRow[] = [];
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const batch = unique.slice(offset, offset + 500);
+      const placeholders = batch.map(() => '?').join(',');
+      rows.push(...(this.sqlite.prepare(`SELECT * FROM assets WHERE id IN (${placeholders})`).all(...batch) as unknown as AssetRow[]));
+    }
+    for (const asset of this.hydrateRows(rows)) result.set(asset.id, asset);
+    return result;
+  }
+
   byFingerprint(fingerprint: string): MediaAsset | undefined {
     const row = this.sqlite.prepare('SELECT * FROM assets WHERE fingerprint=?').get(fingerprint) as AssetRow | undefined;
     return row ? this.hydrateRows([row])[0] : undefined;
+  }
+
+  byFilePath(filePath: string): MediaAsset | undefined {
+    const resolved = path.resolve(filePath);
+    const exact = this.sqlite.prepare('SELECT * FROM assets WHERE file_path=?').get(resolved) as AssetRow | undefined;
+    if (exact) return this.hydrateRows([exact])[0];
+    if (process.platform === 'win32') {
+      const nocase = this.sqlite.prepare('SELECT * FROM assets WHERE file_path=? COLLATE NOCASE').get(resolved) as AssetRow | undefined;
+      if (nocase) return this.hydrateRows([nocase])[0];
+    }
+    return undefined;
+  }
+
+  hasFilePath(filePath: string): boolean {
+    const resolved = path.resolve(filePath);
+    if (this.sqlite.prepare('SELECT 1 FROM assets WHERE file_path=?').get(resolved)) return true;
+    if (process.platform === 'win32') {
+      return Boolean(this.sqlite.prepare('SELECT 1 FROM assets WHERE file_path=? COLLATE NOCASE').get(resolved));
+    }
+    return false;
+  }
+
+  listAllIds(): Set<string> {
+    const rows = this.sqlite.prepare('SELECT id FROM assets').all() as Array<{ id: string }>;
+    return new Set(rows.map(row => row.id));
+  }
+
+  /**
+   * Cached view of assets having manualTags or visualTags for fast direct-tag matching across
+   * repeated scene searches without re-hydrating the full library on every query.
+   */
+  listTaggedAssets(): MediaAsset[] {
+    if (this.taggedCache && this.taggedCache.version === this.mutationVersion) {
+      return this.taggedCache.assets;
+    }
+    const assets = this.list(10000).filter(asset => asset.manualTags.length > 0 || (asset.visualTags?.length ?? 0) > 0);
+    this.taggedCache = { version: this.mutationVersion, assets };
+    return assets;
   }
 
   list(limit = 100): MediaAsset[] {
@@ -362,6 +425,7 @@ export class LibraryDatabase {
       this.sqlite.prepare('DELETE FROM asset_fts WHERE asset_id=?').run(id);
       this.sqlite.prepare('DELETE FROM assets WHERE id=?').run(id);
       this.sqlite.exec('COMMIT');
+      this.mutationVersion++;
     } catch (error) { this.sqlite.exec('ROLLBACK'); throw error; }
   }
 

@@ -1,5 +1,5 @@
 import '@hyperframes/player';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HyperframesPlayer } from '@hyperframes/player';
 import {
   Check,
@@ -24,12 +24,13 @@ import { TalkVoiceEnhancement } from './TalkVoiceEnhancement';
 import { TalkHighlightsPanel } from './TalkHighlightsPanel';
 import { TalkFramingPanel } from './TalkFramingPanel';
 import { PublishPanel } from './PublishPanel';
-import { patchHyperframesPlayer } from './fix-player-icon';
+import { SeamlessPreviewPlayer } from './SeamlessPreviewPlayer';
 import {
   defaultTalkFraming,
   mergeTalkRanges,
-  sourceToTalkTime,
   talkDuration,
+  talkTimeAt,
+  talkTimeline,
   type TalkCut,
   type TalkCutKind,
   type TalkPolishMode,
@@ -126,8 +127,15 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   const [overlayPosition, setOverlayPosition] = useState<TalkOverlay['position']>('top-right');
   const [overlayScale, setOverlayScale] = useState(40);
   const [cueQuery, setCueQuery] = useState('');
+  const [voiceVolumeDraft, setVoiceVolumeDraft] = useState(1);
+  const [optimistic, setOptimistic] = useState<{
+    captions?: TalkCaptionSettings;
+    framing?: TalkProject['framing'];
+    playbackRate?: number;
+    audio?: TalkProject['audio'];
+  }>({});
 
-  const playerRef = useRef<HyperframesPlayer>(null);
+  const playerRef = useRef<HyperframesPlayer | null>(null);
   const sourceRef = useRef<HTMLVideoElement>(null);
   const jobRef = useRef<string | undefined>(undefined);
   const exportRef = useRef<string | undefined>(undefined);
@@ -136,21 +144,34 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   const finishedExports = useRef(new Set<string>());
   const resumeRequest = useRef<Promise<TalkResult | null> | undefined>(undefined);
   const projectRef = useRef<TalkProject | undefined>(undefined);
+  const optimisticRef = useRef(optimistic);
   const draftsRef = useRef<Record<string, string>>({});
   const debounceTimerRef = useRef<number | undefined>(undefined);
   const inFlightRef = useRef(false);
+  const queuedCountRef = useRef(0);
+  const activeMutationRef = useRef<Promise<unknown>>(Promise.resolve());
   const pendingFlushRef = useRef(false);
 
   projectRef.current = project;
+  optimisticRef.current = optimistic;
   draftsRef.current = drafts;
 
-  const pending = busy || !!job || !!exportJob || highlightBusy || polishBusy;
-  const framing = project?.framing ?? defaultTalkFraming;
+  const heavyBusy = Boolean(job) || Boolean(exportJob) || highlightBusy || polishBusy;
+  const pending = heavyBusy || busy;
+  const displayCaptions = optimistic.captions ?? project?.captions;
+  const displayAudio = optimistic.audio ?? project?.audio;
+  const framing = optimistic.framing ?? project?.framing ?? defaultTalkFraming;
+  const displayPlaybackRate = optimistic.playbackRate ?? project?.playbackRate ?? 1;
 
   const accept = useCallback((next: TalkResult, clearDrafts = true) => {
     setResult(next);
     projectRef.current = next.project;
-    setStrength(next.project.strength);
+    if (queuedCountRef.current <= 1) {
+      setOptimistic({});
+      optimisticRef.current = {};
+      setStrength(next.project.strength);
+      setVoiceVolumeDraft(next.project.audio.voiceVolume);
+    }
     if (clearDrafts) {
       setDrafts({});
       draftsRef.current = {};
@@ -182,29 +203,33 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     pendingFlushRef.current = false;
     setAutoSaving(true);
     setError('');
-    try {
-      const next = await talk.update(currentProject.id, { revision: currentProject.revision, edits });
-      accept(next, false);
-      setDrafts(previous => {
-        const remaining: Record<string, string> = {};
-        for (const [id, value] of Object.entries(previous)) {
-          if (snapshot[id] !== value) remaining[id] = value;
+    const runFlush = (async () => {
+      try {
+        const next = await talk.update(currentProject.id, { revision: currentProject.revision, edits });
+        accept(next, false);
+        setDrafts(previous => {
+          const remaining: Record<string, string> = {};
+          for (const [id, value] of Object.entries(previous)) {
+            if (snapshot[id] !== value) remaining[id] = value;
+          }
+          draftsRef.current = remaining;
+          return remaining;
+        });
+        return true;
+      } catch (err) {
+        setError(messageOf(err));
+        return false;
+      } finally {
+        inFlightRef.current = false;
+        setAutoSaving(false);
+        if (pendingFlushRef.current || Object.keys(draftsRef.current).length > 0) {
+          pendingFlushRef.current = false;
+          debounceTimerRef.current = window.setTimeout(() => { void flushDrafts(); }, 300);
         }
-        draftsRef.current = remaining;
-        return remaining;
-      });
-      return true;
-    } catch (err) {
-      setError(messageOf(err));
-      return false;
-    } finally {
-      inFlightRef.current = false;
-      setAutoSaving(false);
-      if (pendingFlushRef.current || Object.keys(draftsRef.current).length > 0) {
-        pendingFlushRef.current = false;
-        debounceTimerRef.current = window.setTimeout(() => { void flushDrafts(); }, 300);
       }
-    }
+    })();
+    activeMutationRef.current = runFlush;
+    return runFlush;
   }, [accept]);
 
   function scheduleCueEdit(cueId: string, originalCueText: string, nextText: string) {
@@ -287,16 +312,6 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     if (!active) { playerRef.current?.pause(); sourceRef.current?.pause(); }
   }, [active]);
   useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    const failed = (event: Event) => setError((event as CustomEvent<{ message?: string }>).detail?.message ?? '口播预览加载失败');
-    const ready = () => { player.playbackRate = 1; };
-    player.addEventListener('ready', ready);
-    player.addEventListener('error', failed);
-    const cleanupPatch = patchHyperframesPlayer(player, true);
-    return () => { player.removeEventListener('ready', ready); player.removeEventListener('error', failed); cleanupPatch(); };
-  }, [result?.preview.entryUrl]);
-  useEffect(() => {
     const video = sourceRef.current;
     if (!video || !sourcePreview) return;
     const seek = () => { video.currentTime = sourcePreview.startMs / 1000; };
@@ -305,9 +320,9 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }, [sourcePreview, result?.preview.sourceUrl]);
 
   useEffect(() => {
-    if (!active || (!sourcePreview && !overlayModalCueId && !highlightsOpen && !cutsModalOpen && !polishOpen)) return;
+    if (!active || dialogOpen || (!sourcePreview && !overlayModalCueId && !highlightsOpen && !cutsModalOpen && !polishOpen)) return;
     const keydown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.isComposing || event.key !== 'Escape') return;
       if (sourcePreview) { sourceRef.current?.pause(); setSourcePreview(undefined); return; }
       if (overlayModalCueId && !busy) { setOverlayModalCueId(undefined); return; }
       if (cutsModalOpen && !busy) { setCutsModalOpen(false); return; }
@@ -316,7 +331,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
-  }, [active, sourcePreview, overlayModalCueId, cutsModalOpen, highlightsOpen, polishOpen, busy, highlightBusy, polishBusy]);
+  }, [active, dialogOpen, sourcePreview, overlayModalCueId, cutsModalOpen, highlightsOpen, polishOpen, busy, highlightBusy, polishBusy]);
 
   async function chooseSource() {
     setError('');
@@ -335,46 +350,95 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     } catch (err) { setError(messageOf(err)); setBusy(false); }
   }
 
-  async function update(change: Omit<TalkUpdate, 'revision'>, saveDrafts = true) {
-    if (!projectRef.current || !api() || pending) return;
+  function update(change: Omit<TalkUpdate, 'revision'>, saveDrafts = true): Promise<boolean> {
+    if (!projectRef.current || !api() || heavyBusy) return Promise.resolve(false);
     if (debounceTimerRef.current) {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = undefined;
     }
-    inFlightRef.current = true;
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const current = projectRef.current;
-      const snapshot = saveDrafts ? { ...draftsRef.current } : {};
-      const edits = Object.entries(snapshot).map(([cueId, text]) => ({ cueId, text }));
-      const next = await api()!.update(current.id, {
-        revision: current.revision,
-        ...(edits.length ? { edits } : {}),
-        ...change
-      });
-      accept(next, false);
-      if (saveDrafts && edits.length) {
-        setDrafts(previous => {
-          const remaining: Record<string, string> = {};
-          for (const [id, value] of Object.entries(previous)) {
-            if (snapshot[id] !== value) remaining[id] = value;
-          }
-          draftsRef.current = remaining;
-          return remaining;
+    queuedCountRef.current++;
+    setBusy(true);
+    setError('');
+    setNotice('');
+
+    const runUpdate = activeMutationRef.current.catch(() => undefined).then(async () => {
+      if (!projectRef.current || jobRef.current || exportRef.current) return false;
+      inFlightRef.current = true;
+      try {
+        const current = projectRef.current;
+        const snapshot = saveDrafts ? { ...draftsRef.current } : {};
+        const edits = Object.entries(snapshot).map(([cueId, text]) => ({ cueId, text }));
+        const next = await api()!.update(current.id, {
+          revision: current.revision,
+          ...(edits.length ? { edits } : {}),
+          ...change
         });
+        accept(next, false);
+        if (saveDrafts && edits.length) {
+          setDrafts(previous => {
+            const remaining: Record<string, string> = {};
+            for (const [id, value] of Object.entries(previous)) {
+              if (snapshot[id] !== value) remaining[id] = value;
+            }
+            draftsRef.current = remaining;
+            return remaining;
+          });
+        }
+        return true;
+      } catch (err) {
+        setError(messageOf(err));
+        setOptimistic({});
+        optimisticRef.current = {};
+        return false;
+      } finally {
+        inFlightRef.current = false;
+        queuedCountRef.current = Math.max(0, queuedCountRef.current - 1);
+        if (queuedCountRef.current === 0) {
+          setBusy(false);
+          if (Object.keys(draftsRef.current).length > 0) {
+            debounceTimerRef.current = window.setTimeout(() => { void flushDrafts(); }, 300);
+          }
+        }
       }
-    } catch (err) { setError(messageOf(err)); }
-    finally {
-      inFlightRef.current = false;
-      setBusy(false);
-      if (Object.keys(draftsRef.current).length > 0) {
-        debounceTimerRef.current = window.setTimeout(() => { void flushDrafts(); }, 300);
-      }
-    }
+    });
+    activeMutationRef.current = runUpdate;
+    return runUpdate;
+  }
+
+  function patchCaptions(partial: Partial<TalkCaptionSettings>) {
+    const base = optimisticRef.current.captions ?? projectRef.current?.captions;
+    if (!base) return;
+    const next: TalkCaptionSettings = { ...base, ...partial };
+    setOptimistic(cur => ({ ...cur, captions: next }));
+    optimisticRef.current = { ...optimisticRef.current, captions: next };
+    void update({ captions: next });
+  }
+
+  function patchAudio(partial: Partial<TalkProject['audio']>, saveDrafts = true) {
+    const base = optimisticRef.current.audio ?? projectRef.current?.audio;
+    if (!base) return;
+    const next: TalkProject['audio'] = { ...base, ...partial };
+    setOptimistic(cur => ({ ...cur, audio: next }));
+    optimisticRef.current = { ...optimisticRef.current, audio: next };
+    void update({ audio: next }, saveDrafts);
+  }
+
+  function patchFraming(next: TalkProject['framing']) {
+    if (!next) return;
+    setOptimistic(cur => ({ ...cur, framing: next }));
+    optimisticRef.current = { ...optimisticRef.current, framing: next };
+    void update({ framing: next }, false);
+  }
+
+  function patchPlaybackRate(rate: number) {
+    setOptimistic(cur => ({ ...cur, playbackRate: rate }));
+    optimisticRef.current = { ...optimisticRef.current, playbackRate: rate };
+    void update({ playbackRate: rate }, false);
   }
 
   async function exportFile(kind: 'mp4' | 'srt' | 'ass' | 'publish', highlightId?: string, draft?: PublishDraft): Promise<boolean> {
-    if (!projectRef.current || !api() || pending) return false;
+    if (!projectRef.current || !api() || heavyBusy) return false;
+    await activeMutationRef.current.catch(() => undefined);
     if (Object.keys(draftsRef.current).length > 0) {
       const saved = await flushDrafts();
       if (!saved) return false;
@@ -391,7 +455,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }
 
   function applyAspect(aspect: '9:16' | '16:9') {
-    void update({ framing: { ...framing, aspect, layout: 'fit' } }, false);
+    patchFraming({ ...framing, aspect, layout: 'fit' });
   }
 
   function inspect(startMs: number, endMs: number, label: string) {
@@ -432,14 +496,14 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
       sourceInMs: 0,
       enabled: true
     };
-    await update({ overlays: [...project.overlays.filter(item => item.cueId !== overlayModalCueId), overlay] });
-    setOverlayModalCueId(undefined);
+    const ok = await update({ overlays: [...project.overlays.filter(item => item.cueId !== overlayModalCueId), overlay] });
+    if (ok) setOverlayModalCueId(undefined);
   }
 
   async function removeOverlay(cueId: string) {
     if (!project) return;
-    await update({ overlays: project.overlays.filter(item => item.cueId !== cueId) });
-    if (overlayModalCueId === cueId) setOverlayModalCueId(undefined);
+    const ok = await update({ overlays: project.overlays.filter(item => item.cueId !== cueId) });
+    if (ok && overlayModalCueId === cueId) setOverlayModalCueId(undefined);
   }
 
   async function toggleOverlayEnabled(overlayId: string) {
@@ -450,7 +514,8 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }
 
   async function runAiPolish() {
-    if (!projectRef.current || !api()?.polish || pending) return;
+    if (!projectRef.current || !api()?.polish || heavyBusy) return;
+    await activeMutationRef.current.catch(() => undefined);
     if (Object.keys(draftsRef.current).length > 0) {
       const saved = await flushDrafts();
       if (!saved) return;
@@ -482,9 +547,9 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }
 
   async function clearAiPolish() {
-    if (!projectRef.current || pending) return;
-    await update({ clearAiPolish: true }, false);
-    setNotice('已撤销 AI 精剪，保留原有的停顿处理、字幕修改与画面增强。');
+    if (!projectRef.current || heavyBusy) return;
+    const ok = await update({ clearAiPolish: true }, false);
+    if (ok) setNotice('已撤销 AI 精剪，保留原有的停顿处理、字幕修改与画面增强。');
   }
 
   function handleStrengthSelect(nextStrength: TalkProject['strength']) {
@@ -495,46 +560,58 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }
 
   const dirty = Object.keys(drafts).length > 0;
-  const removed = project ? project.source.durationMs - talkDuration(project) : 0;
-  const overlayByCue = new Map((project?.overlays ?? []).map(overlay => [overlay.cueId, overlay]));
-  const appliedNonPauseRanges = project
-    ? mergeTalkRanges(project.cuts.filter(cut => cut.applied && cut.kind !== 'pause'))
-    : [];
-  const appliedCutByCue = new Map<string, TalkCut>();
-  if (project) {
-    for (const cut of project.cuts) {
-      if (cut.applied && cut.cueId) appliedCutByCue.set(cut.cueId, cut);
+  const timeline = useMemo(() => (project ? talkTimeline(project) : []), [project]);
+  const removed = useMemo(() => (project ? project.source.durationMs - talkDuration(project) : 0), [project]);
+  const overlayByCue = useMemo(() => new Map((project?.overlays ?? []).map(overlay => [overlay.cueId, overlay])), [project]);
+  const cueCutById = useMemo(() => {
+    const map = new Map<string, TalkCut>();
+    if (!project) return map;
+    const directByCue = new Map<string, TalkCut>();
+    const appliedNonPause = project.cuts.filter(cut => cut.applied && cut.kind !== 'pause');
+    for (const cut of appliedNonPause) {
+      if (cut.cueId) directByCue.set(cut.cueId, cut);
     }
-  }
-  function findCueCut(cue: TalkProject['cues'][number]): TalkCut | undefined {
-    const direct = appliedCutByCue.get(cue.id);
-    if (direct) return direct;
-    const cueLen = cue.endMs - cue.startMs;
-    if (cueLen <= 0 || !project) return undefined;
-    let covered = 0;
-    for (const range of appliedNonPauseRanges) {
-      const overlap = Math.min(cue.endMs, range.endMs) - Math.max(cue.startMs, range.startMs);
-      if (overlap > 0) covered += overlap;
+    const mergedRanges = mergeTalkRanges(appliedNonPause);
+    for (const cue of project.cues) {
+      const direct = directByCue.get(cue.id);
+      if (direct) { map.set(cue.id, direct); continue; }
+      const cueLen = cue.endMs - cue.startMs;
+      if (cueLen <= 0 || mergedRanges.length === 0) continue;
+      let covered = 0;
+      for (const range of mergedRanges) {
+        const overlap = Math.min(cue.endMs, range.endMs) - Math.max(cue.startMs, range.startMs);
+        if (overlap > 0) covered += overlap;
+      }
+      if (covered / cueLen >= 0.85) {
+        const match = appliedNonPause.find(cut => cut.startMs < cue.endMs && cut.endMs > cue.startMs);
+        if (match) map.set(cue.id, match);
+      }
     }
-    if (covered / cueLen < 0.85) return undefined;
-    return project.cuts.find(cut => cut.applied && cut.kind !== 'pause' && cut.startMs < cue.endMs && cut.endMs > cue.startMs);
-  }
+    return map;
+  }, [project]);
+  const publishEvidence = useMemo(() => {
+    if (!project) return '';
+    return project.cues
+      .filter(cue => !cueCutById.has(cue.id))
+      .map(cue => (cue.text || cue.originalText).replace(/\|/gu, ''))
+      .join('\n');
+  }, [project, cueCutById]);
 
-  const lexicalCues = (project?.cues ?? []).filter(cue => {
+  const lexicalCues = useMemo(() => (project?.cues ?? []).filter(cue => {
     const raw = cue.originalText.trim();
     const cur = (drafts[cue.id] ?? cue.text).trim();
     return !(nonLexicalOnly.test(raw) && raw === cur && !overlayByCue.has(cue.id));
-  });
-  const removedCueCount = lexicalCues.filter(cue => Boolean(findCueCut(cue))).length;
+  }), [project, drafts, overlayByCue]);
+  const removedCueCount = useMemo(() => lexicalCues.filter(cue => cueCutById.has(cue.id)).length, [lexicalCues, cueCutById]);
   const activeFilter = (captionFilter === 'removed' && removedCueCount === 0) || (captionFilter === 'overlays' && (project?.overlays.length ?? 0) === 0)
     ? 'all'
     : captionFilter;
-  const visibleCues = lexicalCues.filter(cue => {
+  const visibleCues = useMemo(() => lexicalCues.filter(cue => {
     if (activeFilter === 'overlays' && !overlayByCue.has(cue.id)) return false;
-    if (activeFilter === 'removed' && !findCueCut(cue)) return false;
+    if (activeFilter === 'removed' && !cueCutById.has(cue.id)) return false;
     if (cueQuery && !`${cue.originalText}${drafts[cue.id] ?? cue.text}`.includes(cueQuery)) return false;
     return true;
-  });
+  }), [lexicalCues, activeFilter, overlayByCue, cueCutById, cueQuery, drafts]);
   const displayedCues = visibleCues.slice(0, 250);
   const pauseCutList = (project?.cuts ?? []).filter(cut => cut.kind === 'pause');
   const activePauseCount = pauseCutList.filter(cut => cut.applied).length;
@@ -567,9 +644,14 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
         <div className="talk-import">
           <Scissors size={24}/>
           <b>{sourcePath ? sourcePath.split(/[\\/]/u).at(-1) : '导入带原声的口播视频'}</b>
-          <button className="secondary-button" disabled={pending} onClick={() => void chooseSource()}>
-            <Upload size={14}/> {sourcePath ? '更换视频' : '选择视频'}
-          </button>
+          <div className="talk-actions">
+            <button className="secondary-button" disabled={heavyBusy} onClick={() => void chooseSource()}>
+              <Upload size={14}/> {sourcePath ? '更换视频' : '选择视频'}
+            </button>
+            {sourcePath && project && (
+              <button type="button" className="talk-ghost-btn" disabled={heavyBusy} onClick={() => setSourcePath('')}>取消</button>
+            )}
+          </div>
         </div>
 
         <div className="talk-field talk-strength-field">
@@ -582,7 +664,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
               <button
                 key={value}
                 type="button"
-                disabled={pending}
+                disabled={heavyBusy}
                 aria-pressed={strength === value}
                 onClick={() => handleStrengthSelect(value)}
               >
@@ -592,14 +674,14 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
           </div>
         </div>
 
-        <button className="generate-button" disabled={pending || !sourcePath || !status.ready} onClick={() => void create()}>
+        <button className="generate-button" disabled={heavyBusy || !sourcePath || !status.ready} onClick={() => void create()}>
           <Scissors size={17}/> {job ? '正在整理口播…' : '开始口播精剪'}
         </button>
 
         <p className={`talk-status ${status.ready ? 'ready' : ''}`} role="status">{status.message}</p>
         {!status.ready && <div className="talk-actions">
-          <button disabled={pending} onClick={() => void refreshStatus()}><RefreshCw size={14}/> 检测资源</button>
-          <button disabled={pending} onClick={() => void desktop()?.retryModelSetup()}>重试资源下载</button>
+          <button disabled={heavyBusy} onClick={() => void refreshStatus()}><RefreshCw size={14}/> 检测资源</button>
+          <button disabled={heavyBusy} onClick={() => void desktop()?.retryModelSetup()}>重试资源下载</button>
         </div>}
 
         {progress && <div className="talk-progress" role="status">
@@ -608,22 +690,22 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
         </div>}
         {job && <button className="secondary-button" onClick={() => void api()?.cancel(job)}><Square size={13}/> 取消处理</button>}
 
-        {project && <>
+        {project && displayCaptions && displayAudio && <>
           <div className="talk-divider"/>
           <details className="talk-section-box" open>
             <summary>字幕样式</summary>
             <div className="talk-caption-grid">
               <label className="talk-field">
                 <span>出现方式</span>
-                <select aria-label="口播字幕出现方式" disabled={pending} value={project.captions.reveal}
-                  onChange={event => void update({ captions: { ...project.captions, reveal: event.target.value as TalkCaptionSettings['reveal'] } })}>
+                <select aria-label="口播字幕出现方式" disabled={heavyBusy} value={displayCaptions.reveal}
+                  onChange={event => patchCaptions({ reveal: event.target.value as TalkCaptionSettings['reveal'] })}>
                   {Object.entries(revealNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </label>
               <label className="talk-field">
                 <span>重点强调</span>
-                <select aria-label="口播字幕强调" disabled={pending} value={project.captions.highlight}
-                  onChange={event => void update({ captions: { ...project.captions, highlight: event.target.value as TalkCaptionSettings['highlight'] } })}>
+                <select aria-label="口播字幕强调" disabled={heavyBusy} value={displayCaptions.highlight}
+                  onChange={event => patchCaptions({ highlight: event.target.value as TalkCaptionSettings['highlight'] })}>
                   <option value="none">无</option>
                   <option value="color">当前字词变色</option>
                   <option value="box">底框高亮</option>
@@ -632,8 +714,8 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
               </label>
               <label className="talk-field">
                 <span>位置</span>
-                <select aria-label="口播字幕位置" disabled={pending} value={project.captions.position}
-                  onChange={event => void update({ captions: { ...project.captions, position: event.target.value as TalkCaptionSettings['position'] } })}>
+                <select aria-label="口播字幕位置" disabled={heavyBusy} value={displayCaptions.position}
+                  onChange={event => patchCaptions({ position: event.target.value as TalkCaptionSettings['position'] })}>
                   <option value="bottom">底部安全区</option>
                   <option value="lower-middle">中下（避开底部声明）</option>
                   <option value="center">画面居中</option>
@@ -642,8 +724,8 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
               </label>
               <label className="talk-field">
                 <span>字号</span>
-                <select aria-label="口播字幕字号" disabled={pending} value={project.captions.size ?? 'standard'}
-                  onChange={event => void update({ captions: { ...project.captions, size: event.target.value as TalkCaptionSettings['size'] } })}>
+                <select aria-label="口播字幕字号" disabled={heavyBusy} value={displayCaptions.size ?? 'standard'}
+                  onChange={event => patchCaptions({ size: event.target.value as TalkCaptionSettings['size'] })}>
                   <option value="compact">紧凑（小）</option>
                   <option value="standard">标准</option>
                   <option value="large">醒目（大）</option>
@@ -653,8 +735,8 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
             <label className="talk-field">
               <span>成片字体</span>
               <div className="talk-asset-row">
-                <select aria-label="口播成片字体" disabled={pending} value={project.captions.fontId ?? 'default'}
-                  onChange={event => void update({ captions: { ...project.captions, fontId: event.target.value } })}>
+                <select aria-label="口播成片字体" disabled={heavyBusy} value={displayCaptions.fontId ?? 'default'}
+                  onChange={event => patchCaptions({ fontId: event.target.value })}>
                   <optgroup label="风格字族预设">
                     {fonts.filter(item => item.category === 'preset').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                   </optgroup>
@@ -670,52 +752,53 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                   )}
                   {fonts.length === 0 && <option value="default">现代黑体（默认）</option>}
                 </select>
-                <button type="button" disabled={pending} onClick={openSettings}>字体库</button>
+                <button type="button" disabled={heavyBusy} onClick={openSettings}>字体库</button>
               </div>
             </label>
             <label className="talk-check">
-              <input type="checkbox" checked={project.captions.enabled} disabled={pending}
-                onChange={event => void update({ captions: { ...project.captions, enabled: event.target.checked } })}/>
+              <input type="checkbox" checked={displayCaptions.enabled} disabled={heavyBusy}
+                onChange={event => patchCaptions({ enabled: event.target.checked })}/>
               显示视频字幕
             </label>
           </details>
 
           <details className="talk-section-box talk-audio">
             <summary>原声与配乐</summary>
-            <TalkVoiceEnhancement key={project.id} project={project} disabled={pending} playerRef={playerRef}
+            <TalkVoiceEnhancement key={project.id} project={project} disabled={heavyBusy} playerRef={playerRef}
               canAudition={active && !sourcePreview && !overlayModalCueId && !highlightsOpen && !cutsModalOpen && !dialogOpen}
-              apply={voiceEnhancement => void update({ audio: { ...project.audio, voiceEnhancement } }, false)}/>
+              apply={voiceEnhancement => patchAudio({ voiceEnhancement }, false)}/>
             <label className="talk-field">
-              <span>原声音量 {Math.round(project.audio.voiceVolume * 100)}%</span>
-              <input aria-label="口播原声音量" type="range" min="0" max="2" step="0.05" disabled={pending}
-                defaultValue={project.audio.voiceVolume} key={`${project.id}-${project.revision}-volume`}
-                onPointerUp={event => { const value = Number(event.currentTarget.value); if (value !== project.audio.voiceVolume) void update({ audio: { ...project.audio, voiceVolume: value } }); }}
-                onKeyUp={event => { if (event.key.startsWith('Arrow')) void update({ audio: { ...project.audio, voiceVolume: Number(event.currentTarget.value) } }); }}/>
+              <span>原声音量 {Math.round(voiceVolumeDraft * 100)}%</span>
+              <input aria-label="口播原声音量" type="range" min="0" max="2" step="0.05" disabled={heavyBusy}
+                value={voiceVolumeDraft}
+                onChange={event => setVoiceVolumeDraft(Number(event.target.value))}
+                onPointerUp={event => { const value = Number(event.currentTarget.value); if (value !== displayAudio.voiceVolume) patchAudio({ voiceVolume: value }); }}
+                onKeyUp={event => { if (event.key.startsWith('Arrow')) patchAudio({ voiceVolume: Number(event.currentTarget.value) }); }}/>
             </label>
             <label className="talk-field">
               <span>背景音乐</span>
               <div className="talk-asset-row">
-                <select aria-label="口播背景音乐" value={project.audio.bgmAssetId ?? ''} disabled={pending}
-                  onChange={event => void update({ audio: { ...project.audio, bgmAssetId: event.target.value || undefined } })}>
+                <select aria-label="口播背景音乐" value={displayAudio.bgmAssetId ?? ''} disabled={heavyBusy}
+                  onChange={event => patchAudio({ bgmAssetId: event.target.value || undefined })}>
                   <option value="">不添加配乐</option>
-                  {project.audio.bgmAssetId && !assets.some(asset => asset.id === project.audio.bgmAssetId && asset.type === 'audio' && asset.license.status !== 'unknown') &&
-                    <option value={project.audio.bgmAssetId} disabled>原配乐不可用</option>}
+                  {displayAudio.bgmAssetId && !assets.some(asset => asset.id === displayAudio.bgmAssetId && asset.type === 'audio' && asset.license.status !== 'unknown') &&
+                    <option value={displayAudio.bgmAssetId} disabled>原配乐不可用</option>}
                   {assets.filter(asset => asset.type === 'audio' && asset.license.status !== 'unknown').map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
                 </select>
-                <button type="button" disabled={pending} onClick={openAudioLibrary}>导入 BGM</button>
+                <button type="button" disabled={heavyBusy} onClick={openAudioLibrary}>导入 BGM</button>
               </div>
             </label>
-            {project.audio.bgmAssetId && <>
+            {displayAudio.bgmAssetId && <>
               <label className="talk-field">
                 <span>配乐音量</span>
-                <select disabled={pending} value={project.audio.bgmVolume}
-                  onChange={event => void update({ audio: { ...project.audio, bgmVolume: Number(event.target.value) } })}>
+                <select disabled={heavyBusy} value={displayAudio.bgmVolume}
+                  onChange={event => patchAudio({ bgmVolume: Number(event.target.value) })}>
                   {[.05, .1, .12, .15, .2, .3, .5].map(value => <option key={value} value={value}>{Math.round(value * 100)}%</option>)}
                 </select>
               </label>
               <label className="talk-check">
-                <input type="checkbox" checked={project.audio.ducking} disabled={pending}
-                  onChange={event => void update({ audio: { ...project.audio, ducking: event.target.checked } })}/>
+                <input type="checkbox" checked={displayAudio.ducking} disabled={heavyBusy}
+                  onChange={event => patchAudio({ ducking: event.target.checked })}/>
                 说话时自动降低配乐
               </label>
             </>}
@@ -738,29 +821,36 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
           width: `min(100%, ${56 * result.preview.width / result.preview.height}vh)`
         } : undefined}>
           {result
-            ? <hyperframes-player key={result.preview.entryUrl} ref={playerRef} src={result.preview.entryUrl} width={result.preview.width} height={result.preview.height} controls/>
+            ? <SeamlessPreviewPlayer
+                src={result.preview.entryUrl}
+                projectId={project?.id}
+                width={result.preview.width}
+                height={result.preview.height}
+                playerRef={playerRef}
+                onError={setError}
+              />
             : <div className="talk-empty"><Film size={40}/><h3>从你录好的口播开始</h3><p>自然停顿、原声和你的表达，<br/>都由你决定如何保留。</p></div>}
         </div>
 
         {project && result && <>
           <TalkFramingPanel
             framing={framing}
-            playbackRate={project.playbackRate ?? 1}
-            disabled={pending || autoSaving}
-            apply={value => void update({ framing: value }, false)}
-            onPlaybackRateChange={rate => void update({ playbackRate: rate }, false)}
+            playbackRate={displayPlaybackRate}
+            disabled={heavyBusy}
+            apply={patchFraming}
+            onPlaybackRateChange={patchPlaybackRate}
           />
 
           <p className="talk-metadata">{project.source.name} · {result.preview.width} × {result.preview.height}</p>
 
           <div className="talk-actions">
-            <button className="talk-primary" disabled={pending || autoSaving} onClick={() => void exportFile('mp4')}>
+            <button className="talk-primary" disabled={heavyBusy} onClick={() => void exportFile('mp4')}>
               <Film size={15}/> 导出 MP4
             </button>
-            <button disabled={pending || autoSaving} onClick={() => void exportFile('srt')}>SRT</button>
-            <button disabled={pending || autoSaving} onClick={() => void exportFile('ass')}>动态 ASS</button>
+            <button disabled={heavyBusy} onClick={() => void exportFile('srt')}>SRT</button>
+            <button disabled={heavyBusy} onClick={() => void exportFile('ass')}>动态 ASS</button>
             <button
-              disabled={pending || autoSaving}
+              disabled={heavyBusy}
               title="从长口播中提取多段 30–90 秒高光短片单独导出（不改动当前主成片）"
               onClick={() => setHighlightsOpen(true)}
             >
@@ -769,10 +859,9 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
           </div>
 
           <PublishPanel key={project.id} title={project.source.name.replace(/\.[^.]+$/u, '')}
-            evidence={project.cues.filter(cue => !project.cuts.some(cut => cut.applied && cut.startMs <= cue.startMs && cut.endMs >= cue.endMs))
-              .map(cue => (cue.text || cue.originalText).replace(/\|/gu, '')).join('\n')}
+            evidence={publishEvidence}
             durationMs={result.preview.durationMs} width={result.preview.width} height={result.preview.height}
-            disabled={pending || autoSaving} playhead={() => playerRef.current?.currentTime} applyAspect={applyAspect}
+            disabled={heavyBusy} playhead={() => playerRef.current?.currentTime} applyAspect={applyAspect}
             onExport={draft => void exportFile('publish', undefined, draft)}/>
         </>}
 
@@ -811,7 +900,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
               <button
                 type="button"
                 className={`talk-ai-trigger ${polishOpen || polishBusy ? 'is-active' : ''}`}
-                disabled={busy || !!job || !!exportJob || highlightBusy}
+                disabled={!!job || !!exportJob || highlightBusy}
                 aria-expanded={polishOpen}
                 title="用 AI 按内容价值删去啰嗦、重说与多余口头语，让整条口播更紧凑"
                 onClick={() => { setPolishOpen(open => !open); setPolishError(''); }}
@@ -923,8 +1012,8 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                 </div>
               </div>
               <div className="talk-polish-banner-actions">
-                <button type="button" disabled={pending} onClick={() => setPolishOpen(true)}>重选强度</button>
-                <button type="button" disabled={pending} onClick={() => void clearAiPolish()}>撤销精剪</button>
+                <button type="button" disabled={heavyBusy} onClick={() => setPolishOpen(true)}>重选强度</button>
+                <button type="button" disabled={heavyBusy} onClick={() => void clearAiPolish()}>撤销精剪</button>
               </div>
             </div>
           )}
@@ -979,7 +1068,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
             <>
               <div className="talk-cue-list">
                 {displayedCues.map(cue => {
-                  const cueCut = findCueCut(cue);
+                  const cueCut = cueCutById.get(cue.id);
                   const fullyRemoved = Boolean(cueCut);
                   const cutMeta = cueCut ? cutKindMeta[cueCut.kind] : undefined;
                   const value = drafts[cue.id] ?? cue.text;
@@ -997,12 +1086,12 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                           <button
                             type="button"
                             className="talk-cue-play"
-                            disabled={pending}
+                            disabled={heavyBusy}
                             title="点击试听原句声音"
                             onClick={() => inspect(cue.startMs, cue.endMs, fullyRemoved ? '已剪原句试听' : '原句试听')}
                           >
                             <Play size={10} fill="currentColor"/>
-                            <span>{fullyRemoved ? `原片 ${clock(cue.startMs)}` : clock(sourceToTalkTime(project, cue.startMs))}</span>
+                            <span>{fullyRemoved ? `原片 ${clock(cue.startMs)}` : clock(talkTimeAt(timeline, cue.startMs))}</span>
                           </button>
                           {fullyRemoved && cutMeta && (
                             <span className={`talk-cut-tag tone-${cutMeta.tone}`}>{cutMeta.short}</span>
@@ -1014,7 +1103,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                             <button
                               type="button"
                               className="talk-cue-restore"
-                              disabled={pending}
+                              disabled={heavyBusy}
                               title="恢复这一句的音视频"
                               onClick={() => void update({ cueToggle: { cueId: cue.id, removed: false } }, false)}
                             >
@@ -1026,7 +1115,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                                 <button
                                   type="button"
                                   className="talk-cue-mini"
-                                  disabled={pending}
+                                  disabled={heavyBusy}
                                   title={`还原识别原文：${cue.originalText}`}
                                   onClick={() => scheduleCueEdit(cue.id, cue.text, cue.originalText)}
                                 >
@@ -1037,7 +1126,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                                 <button
                                   type="button"
                                   className={`talk-overlay-chip ${overlay.enabled ? '' : 'is-off'}`}
-                                  disabled={pending}
+                                  disabled={heavyBusy}
                                   title="编辑或移除这句话的增强画面"
                                   onClick={() => openOverlayModal(cue.id)}
                                 >
@@ -1047,7 +1136,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                                 <button
                                   type="button"
                                   className="talk-cue-add-visual"
-                                  disabled={pending}
+                                  disabled={heavyBusy}
                                   title="为这句话叠加重点卡片、手绘图解或 B-roll"
                                   onClick={() => openOverlayModal(cue.id)}
                                 >
@@ -1057,7 +1146,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
                               <button
                                 type="button"
                                 className="talk-cue-cut-btn"
-                                disabled={pending}
+                                disabled={heavyBusy}
                                 title="剪除这句话的音视频（可随时恢复）"
                                 onClick={() => void update({ cueToggle: { cueId: cue.id, removed: true } })}
                               >
@@ -1113,7 +1202,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
             <button
               type="button"
               className="talk-footer-btn"
-              disabled={pending}
+              disabled={heavyBusy}
               onClick={() => setCutsModalOpen(true)}
             >
               <SlidersHorizontal size={12}/> 气口与剪辑明细

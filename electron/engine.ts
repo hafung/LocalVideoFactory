@@ -70,7 +70,7 @@ export class QwenEngine {
       const command = native ? enginePath : 'wsl.exe';
       const spawnArgs = native ? args : ['--', enginePath, ...args.map(arg => /^[A-Za-z]:\\/.test(arg) ? wslPath(arg) : arg)];
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(command, spawnArgs, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(command, spawnArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
         this.process = child;
         let stderr = '';
         child.stderr?.on('data', chunk => { stderr += chunk.toString(); if (stderr.length > 16_384) stderr = stderr.slice(-16_384); });
@@ -220,7 +220,7 @@ export class QwenEngine {
     const command = native ? enginePath : 'wsl.exe';
     const spawnArgs = native ? args : ['--', enginePath, ...args.map(arg => /^[A-Za-z]:\\/.test(arg) ? wslPath(arg) : arg)];
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(command, spawnArgs, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(command, spawnArgs, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
       this.process = child;
       let stderr = '';
       child.stderr?.on('data', chunk => { stderr += chunk.toString(); if (stderr.length > 16_384) stderr = stderr.slice(-16_384); });

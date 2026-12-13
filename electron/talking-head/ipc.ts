@@ -31,7 +31,7 @@ interface Dependencies {
   createContentModel?: () => ContentModel | undefined;
   resolveFont?: FontResolver;
   previews: PreviewRegistry;
-  library: { byId(id: string): MediaAsset | undefined; list(limit?: number): MediaAsset[] };
+  library: { byId(id: string): MediaAsset | undefined; list(limit?: number): MediaAsset[]; hasFilePath?(filePath: string): boolean };
   allowOutput(file: string): void;
 }
 const idSchema = z.string().uuid();
@@ -39,7 +39,12 @@ const revisionSchema = z.number().int().positive();
 const exportOptions = z.object({ revision: revisionSchema, highlightId: idSchema.optional(), draft: PublishDraftSchema.optional() }).strict().optional();
 const sameFile = (a: string, b: string) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-export function registerTalkingHead(deps: Dependencies) {
+export interface TalkingHeadHandle {
+  hasActiveJobs(): boolean;
+  clearTempCache(): Promise<{ freedBytes: number; removedDirs: number }>;
+}
+
+export function registerTalkingHead(deps: Dependencies): TalkingHeadHandle {
   const store = new TalkProjectStore(path.join(deps.userData, 'talking-head-projects'));
   const settings = new Store<{ lastProjectId?: string }>({ name: 'talking-head-settings', defaults: {} });
   const jobs = new Map<string, AbortController>();
@@ -158,7 +163,16 @@ export function registerTalkingHead(deps: Dependencies) {
     if (locks.has(id)) throw new Error('口播工程正在更新，请稍后重试');
     locks.add(id);
     const controller = new AbortController(); operations.add(controller);
-    try { return await prepare(await store.read(id), controller.signal); }
+    try {
+      let project: TalkProject;
+      try {
+        project = await store.read(id);
+      } catch {
+        settings.delete('lastProjectId');
+        return null;
+      }
+      return await prepare(project, controller.signal);
+    }
     finally { locks.delete(id); operations.delete(controller); }
   });
   ipcMain.handle('talk:update', async (_event, idValue: unknown, value: unknown) => {
@@ -272,7 +286,7 @@ export function registerTalkingHead(deps: Dependencies) {
         if (path.extname(destination).toLowerCase() !== `.${kind}`) throw new Error(`请使用 .${kind} 扩展名`);
         const relative = path.relative(store.root, path.resolve(destination));
         if ((!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)) ||
-          sameFile(destination, original.source.originalPath) || deps.library.list(10000).some(asset => sameFile(destination, asset.filePath))) {
+          sameFile(destination, original.source.originalPath) || (deps.library.hasFilePath ? deps.library.hasFilePath(destination) : deps.library.list(10000).some(asset => sameFile(destination, asset.filePath)))) {
           throw new Error('导出路径不能覆盖原片、素材或工程文件');
         }
       }
@@ -342,8 +356,20 @@ export function registerTalkingHead(deps: Dependencies) {
     quitting = true;
     for (const controller of [...jobs.values(), ...operations]) controller.abort();
     for (const [id, job] of exports) { job.controller.abort(); void job.renderer.cancel(id); }
+    const deadline = Date.now() + 6000;
     const timer = setInterval(() => {
-      if (!jobs.size && !exports.size && !operations.size) { clearInterval(timer); app.quit(); }
+      if ((!jobs.size && !exports.size && !operations.size) || Date.now() >= deadline) {
+        clearInterval(timer);
+        app.quit();
+      }
     }, 100);
   });
+
+  return {
+    hasActiveJobs: () => Boolean(jobs.size || exports.size || locks.size || operations.size),
+    clearTempCache: () => {
+      const activeId = settings.get('lastProjectId');
+      return store.clearTempCache(activeId, activeId ? lastPreview.get(activeId) : undefined);
+    }
+  };
 }

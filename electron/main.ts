@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, shell,
 import Store from 'electron-store';
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rm, rename, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm, rename, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -28,7 +28,7 @@ import { listSceneCandidates } from './library/scene-candidates.js';
 import { LocalLlamaEmbedder, SemanticReranker } from './library/semantic.js';
 import { selectCompositionMedia } from './library/selector.js';
 import { VisionTaggingQueue, type VisionModelHandle } from './library/vision-tagger.js';
-import { alignNarration, senseVoiceNarrationTranscriber } from './alignment/narration.js';
+import { alignNarration } from './alignment/narration.js';
 import { CLONE_TTS_MODEL, DEFAULT_TTS_MODEL, TTS_SETUP_VERSION, describeTtsModel, narrationModelPath, resetTtsDevelopmentData } from './tts-model.js';
 import { getDirectoryUsage, getFreeSpace, migrateModelDirectory, ModelDownloader, type LocalModelSources } from './model-downloads.js';
 import {
@@ -72,7 +72,7 @@ import { OpenverseClient, assertMusicUrl, musicLicense } from './library/openver
 import { analyzeSource } from './composition/source-edits.js';
 import { resolveSceneModelPaths } from './composition/scene-model.js';
 import { analyzeSourceContent, matchSourceContent, SOURCE_CONTENT_VERSION, type SourceContentPlan } from './composition/source-content.js';
-import { alignWithSenseVoiceProcess } from './alignment/sensevoice-process.js';
+import { createSenseVoiceSession } from './alignment/sensevoice-process.js';
 import { registerTalkingHead } from './talking-head/ipc.js';
 import { VideoFontStore } from './fonts.js';
 import { VideoFontIdSchema } from '../shared/fonts.js';
@@ -121,8 +121,9 @@ interface Settings extends EngineConfig {
 }
 const settings = new Store<Settings>({ name: 'settings', defaults: {} });
 const audioJobs = new Map<string, QwenEngine>();
-const compositionJobs = new Map<string, { controller: AbortController; engine: QwenEngine; planner: ContentModel }>();
+const compositionJobs = new Map<string, { controller: AbortController; engine: QwenEngine; planner: ContentModel; visionModel?: ContentModel }>();
 const previews = new PreviewRegistry();
+const lastCompositionPreview = new Map<string, string>();
 const allowedShellPaths = new Set<string>();
 const projectLocks = new Set<string>();
 const exportJobs = new Map<string, { renderer: HyperframesPreviewRenderer; controller: AbortController }>();
@@ -290,8 +291,9 @@ app.on('before-quit', event => {
   if (waitingToQuit) return;
   waitingToQuit = true;
   for (const [id, job] of exportJobs) { job.controller.abort(); void job.renderer.cancel(id); }
+  const deadline = Date.now() + 6000;
   const timer = setInterval(() => {
-    if (!exportJobs.size) { clearInterval(timer); app.quit(); }
+    if (!exportJobs.size || Date.now() >= deadline) { clearInterval(timer); app.quit(); }
   }, 100);
 });
 
@@ -671,15 +673,26 @@ if (cliMode) {
   app.on('before-quit', () => {
     visionQueue.dispose();
     semanticEmbedder.dispose();
-    for (const job of compositionJobs.values()) { job.controller.abort(); job.engine.cancel(); job.planner.dispose(); }
-  });
-  for (const asset of library.list(10000)) {
-    if (!isOnlineSource(asset.license.source) && asset.license.source !== 'openverse') continue;
-    const autoTags = refreshedAutomaticTags(asset);
-    if (JSON.stringify(autoTags) !== JSON.stringify(asset.autoTags)) {
-      library.upsert({ ...asset, autoTags, tags: [...new Set([...autoTags, ...asset.manualTags])] });
+    for (const job of compositionJobs.values()) {
+      job.controller.abort();
+      job.engine.cancel();
+      job.planner.dispose();
+      job.visionModel?.dispose();
     }
-  }
+  });
+  const deferOnlineTagRefresh = () => {
+    setTimeout(() => {
+      try {
+        for (const asset of library.list(10000)) {
+          if (!isOnlineSource(asset.license.source) && asset.license.source !== 'openverse') continue;
+          const autoTags = refreshedAutomaticTags(asset);
+          if (JSON.stringify(autoTags) !== JSON.stringify(asset.autoTags)) {
+            library.upsert({ ...asset, autoTags, tags: [...new Set([...autoTags, ...asset.manualTags])] });
+          }
+        }
+      } catch { /* Non-fatal background tag refresh. */ }
+    }, 1500);
+  };
   const probePath = configuredPaths().ffprobePath;
   const mediaProbe = new FallbackMediaProbe(probePath ? new FfprobeMediaProbe(probePath) : undefined);
   const projectIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u);
@@ -740,11 +753,33 @@ if (cliMode) {
     if (!asset) throw new Error(`素材 ${assetId} 不存在`);
     return asset.filePath;
   }, rendererTools(), resolveFont);
-  const preparePreview = async (plan: EditPlan) => {
-    const workspace = path.join(projectsRoot, plan.id, 'preview', `r${plan.revision}`);
-    const prepared = await makeRenderer(plan).prepare(plan, workspace);
-    return { plan, preview: { entryUrl: previews.register(`${plan.id}-${plan.revision}`, workspace),
-      durationMs: prepared.durationMs, width: plan.canvas.width, height: plan.canvas.height } };
+  const pruneCompositionPreviews = async (projectId: string, keepFolder: string) => {
+    const previous = lastCompositionPreview.get(projectId);
+    lastCompositionPreview.set(projectId, keepFolder);
+    const previewRoot = path.join(projectsRoot, projectId, 'preview');
+    const entries = await readdir(previewRoot, { withFileTypes: true }).catch(() => []);
+    await Promise.allSettled(
+      entries
+        .filter(entry => entry.isDirectory() && /^r\d+$/u.test(entry.name) && entry.name !== keepFolder && entry.name !== previous)
+        .map(entry => {
+          previews.unregister(`${projectId}-${entry.name.slice(1)}`);
+          return rm(path.join(previewRoot, entry.name), { recursive: true, force: true });
+        })
+    );
+  };
+  const preparePreview = async (plan: EditPlan, options: { reuseExisting?: boolean } = {}) => {
+    const folder = `r${plan.revision}`;
+    const workspace = path.join(projectsRoot, plan.id, 'preview', folder);
+    const rate = plan.output.playbackRate ?? 1;
+    let durationMs = Math.round((plan.narration.durationMs ?? 0) / rate);
+    const existingIndex = options.reuseExisting ? await stat(path.join(workspace, 'index.html')).catch(() => undefined) : undefined;
+    if (!existingIndex?.isFile()) {
+      const prepared = await makeRenderer(plan).prepare(plan, workspace);
+      durationMs = prepared.durationMs;
+    }
+    const entryUrl = previews.register(`${plan.id}-${plan.revision}`, workspace);
+    void pruneCompositionPreviews(plan.id, folder);
+    return { plan, preview: { entryUrl, durationMs, width: plan.canvas.width, height: plan.canvas.height } };
   };
 
   protocol.handle('voxweave-library', async request => {
@@ -769,7 +804,7 @@ if (cliMode) {
     catch (error) { return new Response(error instanceof Error ? error.message : String(error), { status: 404 }); }
   });
 
-  registerTalkingHead({
+  const talkingHead = registerTalkingHead({
     userData: app.getPath('userData'), previews, library,
     mediaTools: () => {
       const paths = configuredPaths();
@@ -840,8 +875,8 @@ if (cliMode) {
     if (!modelDownloader || !modelCatalog) {
       return { changed: false, migratedFiles: 0, migratedBytes: 0, storage: await readModelStorageInfo() };
     }
-    if (compositionJobs.size || exportJobs.size || projectLocks.size) {
-      throw new Error('请等待当前生成或导出任务完成后再更改模型存储位置。');
+    if (compositionJobs.size || exportJobs.size || projectLocks.size || talkingHead.hasActiveJobs()) {
+      throw new Error('请等待当前生成、口播处理或导出任务完成后再更改模型存储位置。');
     }
     const window = BrowserWindow.fromWebContents(event.sender);
     const options = {
@@ -856,7 +891,10 @@ if (cliMode) {
     }
     const target = path.resolve(selected);
     const oldRoot = modelDownloader.root;
-    if (path.resolve(oldRoot) === target) {
+    const sameRoot = process.platform === 'win32'
+      ? path.resolve(oldRoot).toLowerCase() === target.toLowerCase()
+      : path.resolve(oldRoot) === target;
+    if (sameRoot) {
       return { changed: false, migratedFiles: 0, migratedBytes: 0, storage: await readModelStorageInfo() };
     }
     const wasActive = modelDownloader.active;
@@ -1132,8 +1170,7 @@ if (cliMode) {
       // Free local llama-server memory before running local composition models.
       visionQueue.cancel();
     }
-    compositionJobs.set(jobId, { controller, engine, planner: scenePlanner });
-    settings.set('lastProjectId', plan.id);
+    compositionJobs.set(jobId, { controller, engine, planner: scenePlanner, visionModel: sourceVisionModel });
     const projectDir = path.join(projectsRoot, plan.id);
     let sceneIntents = new Map<string, SceneSearchIntent>();
     const emit = (phase: CompositionProgressEvent['phase'], progress: number, message: string, extra: Partial<CompositionProgressEvent> = {}) =>
@@ -1219,12 +1256,15 @@ if (cliMode) {
             modelIdentity = `${JSON.stringify(modelStats)}:${manifest}`;
           }
           scenePlanner.dispose(); // Release local text weights before the isolated ASR worker loads its model.
-          const index = await analyzeSourceContent({ file: plan.input.sourceVideoPath!, metadata: sourceMetadata,
-            ranges: sourceAnalysis.ranges, ffmpeg, cacheDir: path.join(app.getPath('userData'), 'cache', 'source-content'),
-            modelIdentity, model: sourceVisionModel,
-            transcribe: (wav, signal) => alignWithSenseVoiceProcess(path.join(modelRoot(), 'models', 'sensevoice-small'), wav,
-              process.execPath, undefined, signal, true),
-            signal: controller.signal, progress: message => emit('drafting', .05, message) });
+          const sourceAsrSession = createSenseVoiceSession(path.join(modelRoot(), 'models', 'sensevoice-small'));
+          let index;
+          try {
+            index = await analyzeSourceContent({ file: plan.input.sourceVideoPath!, metadata: sourceMetadata,
+              ranges: sourceAnalysis.ranges, ffmpeg, cacheDir: path.join(app.getPath('userData'), 'cache', 'source-content'),
+              modelIdentity, model: sourceVisionModel,
+              transcribe: (wav, signal) => sourceAsrSession.transcribe(wav, signal, true),
+              signal: controller.signal, progress: message => emit('drafting', .05, message) });
+          } finally { sourceAsrSession.close(); }
           sourceContent = { index, matches: {} };
           sourceContent = await matchSourceContent(plan, index, sourceVisionModel, controller.signal, message => emit('drafting', .05, message));
           plan = EditPlanSchema.parse({ ...plan, revision: plan.revision + 1, updatedAt: new Date().toISOString(),
@@ -1273,9 +1313,13 @@ if (cliMode) {
       }).generate(plan, path.join(projectDir, 'artifacts'), controller.signal, progress =>
         emit('narrating', 0.05 + progress.progress * 0.55, progress.message));
       emit('aligning', 0.63, '正在按最终旁白对齐字幕和分镜…');
-      const alignedNarration = await alignNarration(narration, plan.scenes,
-        senseVoiceNarrationTranscriber(path.join(modelRoot(), 'models', 'sensevoice-small')), controller.signal,
-        message => emit('aligning', 0.69, `该段字幕使用语音区间估时：${message}`), plan.template.captionHighlight);
+      const narrationAsrSession = createSenseVoiceSession(path.join(modelRoot(), 'models', 'sensevoice-small'));
+      let alignedNarration;
+      try {
+        alignedNarration = await alignNarration(narration, plan.scenes,
+          (file, signal) => narrationAsrSession.transcribe(file, signal, false), controller.signal,
+          message => emit('aligning', 0.69, `该段字幕使用语音区间估时：${message}`), plan.template.captionHighlight);
+      } finally { narrationAsrSession.close(); }
       emit('resolving', 0.74, '正在按真实旁白时长解析分镜…');
       let resolved = resolveEditPlan(plan, { narration: alignedNarration, sourceMetadata, sourceRanges: sourceAnalysis?.ranges, sourceContent });
       if (sourceContent) {
@@ -1306,6 +1350,8 @@ if (cliMode) {
       const prepared = await renderer.prepare(resolved, previewWorkspace);
       controller.signal.throwIfAborted();
       const entryUrl = previews.register(`${resolved.id}-${resolved.revision}`, previewWorkspace);
+      void pruneCompositionPreviews(resolved.id, `r${resolved.revision}`);
+      settings.set('lastProjectId', resolved.id);
       const usedVisualAssets = resolved.scenes.flatMap(scene => scene.visual.assetId ? [scene.visual.assetId] : []);
       settings.set('recentVisualAssetIds', [...new Set([...usedVisualAssets, ...(settings.get('recentVisualAssetIds') ?? [])])].slice(0, 30));
       emit('complete', 1, '自动成片预览已就绪', {
@@ -1327,12 +1373,16 @@ if (cliMode) {
         } catch { /* The last valid revision remains recoverable. */ }
       }
       emit(cancelled ? 'cancelled' : 'error', 0, cancelled ? '生成已取消，工程草稿已保留' : message, { recoverable: true, plan: failedPlan });
-    }).finally(() => { scenePlanner.dispose(); compositionJobs.delete(jobId); });
+    }).finally(() => { scenePlanner.dispose(); sourceVisionModel?.dispose(); compositionJobs.delete(jobId); });
     return { jobId, projectId: plan.id };
   });
   ipcMain.handle('composition:cancel', (_event, value: unknown) => {
     const jobId = z.string().uuid().parse(value);
-    const job = compositionJobs.get(jobId); job?.controller.abort(); job?.engine.cancel(); job?.planner.dispose();
+    const job = compositionJobs.get(jobId);
+    job?.controller.abort();
+    job?.engine.cancel();
+    job?.planner.dispose();
+    job?.visionModel?.dispose();
   });
   ipcMain.handle('composition:resume-last', async () => {
     const projectId = settings.get('lastProjectId');
@@ -1341,13 +1391,16 @@ if (cliMode) {
     try { plan = await editPlans.read(projectId); } catch { settings.delete('lastProjectId'); return null; }
     if (projectLocks.has(projectId)) return { plan };
     if (!['resolved', 'complete', 'rendering'].includes(plan.status)) return { plan };
-    if (plan.status === 'rendering') {
-      const recovered = EditPlanSchema.parse({ ...plan, status: 'resolved', revision: plan.revision + 1, updatedAt: new Date().toISOString() });
-      await editPlans.save(recovered);
-      return preparePreview(recovered);
-    }
-    if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
-    return preparePreview(plan);
+    projectLocks.add(projectId);
+    try {
+      if (plan.status === 'rendering') {
+        const recovered = EditPlanSchema.parse({ ...plan, status: 'resolved', revision: plan.revision + 1, updatedAt: new Date().toISOString() });
+        await editPlans.save(recovered);
+        return await preparePreview(recovered);
+      }
+      if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
+      return await preparePreview(plan, { reuseExisting: true });
+    } finally { projectLocks.delete(projectId); }
   });
   ipcMain.handle('composition:list-projects', () => editPlans.list());
   ipcMain.handle('composition:open-project', async (_event, idValue: unknown) => {
@@ -1355,13 +1408,16 @@ if (cliMode) {
     const plan = await editPlans.read(projectId);
     settings.set('lastProjectId', projectId);
     if (projectLocks.has(projectId) || !['resolved', 'complete', 'rendering'].includes(plan.status)) return { plan };
-    if (plan.status === 'rendering') {
-      const recovered = EditPlanSchema.parse({ ...plan, status: 'resolved', revision: plan.revision + 1, updatedAt: new Date().toISOString() });
-      await editPlans.save(recovered);
-      return preparePreview(recovered);
-    }
-    if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
-    return preparePreview(plan);
+    projectLocks.add(projectId);
+    try {
+      if (plan.status === 'rendering') {
+        const recovered = EditPlanSchema.parse({ ...plan, status: 'resolved', revision: plan.revision + 1, updatedAt: new Date().toISOString() });
+        await editPlans.save(recovered);
+        return await preparePreview(recovered);
+      }
+      if (plan.output.outputPath) allowedShellPaths.add(path.resolve(plan.output.outputPath));
+      return await preparePreview(plan, { reuseExisting: true });
+    } finally { projectLocks.delete(projectId); }
   });
   ipcMain.handle('composition:delete-project', async (_event, idValue: unknown) => {
     const projectId = projectIdSchema.parse(idValue);
@@ -1418,12 +1474,12 @@ if (cliMode) {
   ipcMain.handle('storage:cache-info', async () => {
     const cacheDir = path.join(app.getPath('userData'), 'cache');
     const talkProjectsDir = path.join(app.getPath('userData'), 'talking-head-projects');
-    const [projects, projectsBytes, cacheBytes, talkProjectsBytes] = await Promise.all([
+    const [projects, cacheBytes, talkProjectsBytes] = await Promise.all([
       editPlans.list(),
-      directorySizeBytes(projectsRoot),
       directorySizeBytes(cacheDir),
       directorySizeBytes(talkProjectsDir)
     ]);
+    const projectsBytes = projects.reduce((sum, item) => sum + item.sizeBytes, 0);
     return {
       projectCount: projects.length,
       projectsBytes,
@@ -1434,8 +1490,8 @@ if (cliMode) {
   });
   ipcMain.handle('storage:clear-cache', async (_event, scopeValue: unknown) => {
     const scope = z.enum(['temp', 'history']).parse(scopeValue);
-    if (projectLocks.size || compositionJobs.size || exportJobs.size) {
-      throw new Error('请等待当前生成或导出任务完成后再清理缓存');
+    if (projectLocks.size || compositionJobs.size || exportJobs.size || talkingHead.hasActiveJobs()) {
+      throw new Error('请等待当前生成、口播处理或导出任务完成后再清理缓存');
     }
     const cacheDir = path.join(app.getPath('userData'), 'cache');
     if (scope === 'temp') {
@@ -1447,24 +1503,28 @@ if (cliMode) {
           activeProject = { id: current.id, revision: current.revision };
         } catch { /* No active project to keep. */ }
       }
-      const previewRes = await editPlans.clearTempPreviews(activeProject);
-      const cacheBytes = await directorySizeBytes(cacheDir);
+      const [previewRes, talkRes, cacheBytes] = await Promise.all([
+        editPlans.clearTempPreviews(activeProject),
+        talkingHead.clearTempCache(),
+        directorySizeBytes(cacheDir)
+      ]);
       await rm(cacheDir, { recursive: true, force: true });
-      const freedBytes = previewRes.freedBytes + cacheBytes;
+      const freedBytes = previewRes.freedBytes + talkRes.freedBytes + cacheBytes;
       return {
         scope,
         freedBytes,
         removedProjects: 0,
-        message: freedBytes > 0 ? '已清理临时预览与分析缓存（当前工程与素材库已保留）。' : '当前没有可清理的临时缓存。'
+        message: freedBytes > 0 ? '已清理临时预览、口播混音与分析缓存（当前工程与素材库已保留）。' : '当前没有可清理的临时缓存。'
       };
     }
-    const [projectsRes, cacheBytes] = await Promise.all([
+    const [projectsRes, talkRes, cacheBytes] = await Promise.all([
       editPlans.clearAll(),
+      talkingHead.clearTempCache(),
       directorySizeBytes(cacheDir)
     ]);
     await rm(cacheDir, { recursive: true, force: true });
     settings.delete('lastProjectId');
-    const freedBytes = projectsRes.freedBytes + cacheBytes;
+    const freedBytes = projectsRes.freedBytes + talkRes.freedBytes + cacheBytes;
     return {
       scope,
       freedBytes,
@@ -1750,8 +1810,10 @@ if (cliMode) {
         : await dialog.showSaveDialog({ title: '导出 MP4', defaultPath: '帧舟成片.mp4', filters: [{ name: 'MP4 视频', extensions: ['mp4'] }] });
       if (result.canceled || !result.filePath) { projectLocks.delete(id); return null; }
       const outputPath = result.filePath;
-      const sourcePaths = [plan.narration.audioPath, plan.input.sourceVideoPath, ...library.list(10000).map(asset => asset.filePath)].filter(Boolean);
-      if (sourcePaths.some(file => path.resolve(file!).toLowerCase() === path.resolve(outputPath).toLowerCase())) throw new Error('导出路径不能覆盖原始素材');
+      const sourcePaths = [plan.narration.audioPath, plan.input.sourceVideoPath].filter(Boolean);
+      if (sourcePaths.some(file => path.resolve(file!).toLowerCase() === path.resolve(outputPath).toLowerCase()) || library.hasFilePath(outputPath)) {
+        throw new Error('导出路径不能覆盖原始素材');
+      }
       const jobId = randomUUID(); const renderer = makeRenderer(plan);
       const controller = new AbortController();
       exportJobs.set(jobId, { renderer, controller });
@@ -1819,8 +1881,10 @@ if (cliMode) {
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }] });
       if (result.canceled || !result.filePath) return null;
       const outputPath = result.filePath;
-      const sourcePaths = [plan.narration.audioPath, plan.input.sourceVideoPath, ...library.list(10000).map(asset => asset.filePath)].filter(Boolean);
-      if (sourcePaths.some(file => path.resolve(file!).toLowerCase() === path.resolve(outputPath).toLowerCase())) throw new Error('导出路径不能覆盖原始素材');
+      const sourcePaths = [plan.narration.audioPath, plan.input.sourceVideoPath].filter(Boolean);
+      if (sourcePaths.some(file => path.resolve(file!).toLowerCase() === path.resolve(outputPath).toLowerCase()) || library.hasFilePath(outputPath)) {
+        throw new Error('导出路径不能覆盖原始素材');
+      }
       temporary = path.join(path.dirname(outputPath), `.voxweave-${randomUUID()}.${extension}`);
       if (audio) {
         const ffmpeg = configuredPaths().ffmpegPath;
@@ -1851,8 +1915,8 @@ if (cliMode) {
     requireModelsReady();
     if (modelDownloader && request.referenceAudio && !request.voicePath) await prepareOptionalModel('clone');
     const jobId = randomUUID(); const engine = configuredEngine(); audioJobs.set(jobId, engine);
-    void engine.synthesize(request, progress => event.sender.send('engine:progress', { ...progress, jobId }))
-      .catch(error => event.sender.send('engine:progress', { jobId, phase: 'error', message: error instanceof Error ? error.message : String(error) }))
+    void engine.synthesize(request, progress => { if (!event.sender.isDestroyed()) event.sender.send('engine:progress', { ...progress, jobId }); })
+      .catch(error => { if (!event.sender.isDestroyed()) event.sender.send('engine:progress', { jobId, phase: 'error', message: error instanceof Error ? error.message : String(error) }); })
       .finally(() => audioJobs.delete(jobId));
     return { jobId };
   });
@@ -1864,6 +1928,7 @@ if (cliMode) {
     const resolved = path.resolve(target); if (!allowedShellPaths.has(resolved)) throw new Error('未授权的文件路径'); await shell.openPath(resolved);
   });
   createWindow();
+  deferOnlineTagRefresh();
   if (modelDownloader) {
     const automated = Boolean(process.env.VOXWEAVE_COMPOSITION_SMOKE_RESULT || process.env.VOXWEAVE_SMOKE_TEST === '1');
     if (automated) {

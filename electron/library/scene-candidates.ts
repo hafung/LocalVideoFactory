@@ -51,8 +51,10 @@ function usable(asset: MediaAsset, duration: number): boolean {
 }
 
 export function isOriginalSourceAsset(plan: EditPlan, asset: MediaAsset): boolean {
-  return asset.type === 'video' && !!plan.input.sourceVideoPath &&
-    path.resolve(plan.input.sourceVideoPath) === path.resolve(asset.filePath);
+  if (asset.type !== 'video' || !plan.input.sourceVideoPath) return false;
+  const a = path.resolve(plan.input.sourceVideoPath);
+  const b = path.resolve(asset.filePath);
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 function isCurrentVideo(plan: EditPlan, scene: Scene, asset: MediaAsset): boolean {

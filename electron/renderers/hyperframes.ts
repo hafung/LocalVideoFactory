@@ -2,7 +2,8 @@ import type { EditPlan } from '../../shared/edit-plan.js';
 import type { VideoRenderer, PreparedComposition, RenderProgressHandler, RenderRequest, RenderResult } from './renderer.js';
 import { compileFixedTemplate, type AssetPathResolver, type FontResolver } from './template-compiler.js';
 import { spawn, execFile } from 'node:child_process';
-import { access, mkdir, rename, rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FfprobeMediaProbe } from '../media/probe.js';
@@ -21,13 +22,77 @@ export class HyperframesPreviewRenderer implements VideoRenderer {
   async prepareAudio(plan: EditPlan, workspace: string): Promise<string> {
     if (this.tools && plan.narration.audioPath && plan.narration.durationMs) {
       await mkdir(workspace, { recursive: true });
-      const mixed = path.join(workspace, 'mixed.wav');
       const bgm = plan.bgm.enabled && plan.bgm.assetId && this.resolveAsset
         ? { path: await this.resolveAsset(plan.bgm.assetId), volume: plan.bgm.volume, ducking: plan.bgm.ducking } : undefined;
       if (plan.bgm.enabled && plan.bgm.assetId && !bgm) throw new Error('请选择有效的配乐素材');
+      if (plan.audio.originalEnabled && !plan.input.sourceVideoPath) throw new Error('工程没有原始视频，无法保留原声');
+
+      const fileStamp = async (filePath?: string) => {
+        if (!filePath) return undefined;
+        const info = await stat(filePath).catch(() => undefined);
+        return info ? `${path.resolve(filePath)}:${info.size}:${info.mtimeMs}` : path.resolve(filePath);
+      };
+
+      // Cache mixed audio across preview revisions of the same project (caption/template/motion edits skip FFmpeg completely).
+      const isPreviewDir = path.basename(path.dirname(workspace)) === 'preview';
+      const cacheDir = isPreviewDir ? path.join(path.dirname(path.dirname(workspace)), 'audio-cache') : undefined;
+      if (cacheDir) {
+        const [narrationStamp, bgmStamp, sourceStamp] = await Promise.all([
+          fileStamp(plan.narration.audioPath),
+          fileStamp(bgm?.path),
+          plan.audio.originalEnabled ? fileStamp(plan.input.sourceVideoPath) : Promise.resolve(undefined)
+        ]);
+        const hashKey = createHash('sha256').update(JSON.stringify([
+          'script-audio-v1',
+          narrationStamp,
+          plan.narration.durationMs,
+          plan.audio.narrationVolume,
+          plan.output.playbackRate,
+          bgm ? { stamp: bgmStamp, volume: bgm.volume, ducking: bgm.ducking } : null,
+          plan.audio.originalEnabled
+            ? { stamp: sourceStamp, volume: plan.audio.originalVolume, ducking: plan.audio.originalDucking, segments: plan.audio.originalSegments }
+            : null
+        ])).digest('hex').slice(0, 24);
+        const cachedMixed = path.join(cacheDir, `mix-${hashKey}.wav`);
+        const cachedInfo = await stat(cachedMixed).catch(() => undefined);
+        if (cachedInfo?.isFile() && cachedInfo.size > 44) {
+          return cachedMixed;
+        }
+        let original: MixOptions['original'];
+        if (plan.audio.originalEnabled && plan.input.sourceVideoPath) {
+          const metadata = await new FfprobeMediaProbe(this.tools.ffprobePath).probe(plan.input.sourceVideoPath);
+          if (!metadata.hasAudio) throw new Error('原始视频没有音轨，无法保留原声');
+          original = { path: plan.input.sourceVideoPath, volume: plan.audio.originalVolume, ducking: plan.audio.originalDucking,
+            segments: plan.audio.originalSegments };
+        }
+        await mkdir(cacheDir, { recursive: true });
+        const temporary = path.join(cacheDir, `.mix-${hashKey}-${randomUUID()}.tmp.wav`);
+        try {
+          await mixNarration(this.tools.ffmpegPath, plan.narration.audioPath, temporary, plan.narration.durationMs,
+            { narrationVolume: plan.audio.narrationVolume, original, bgm, playbackRate: plan.output.playbackRate });
+          await rename(temporary, cachedMixed);
+        } finally {
+          await rm(temporary, { force: true }).catch(() => undefined);
+        }
+        // Keep only the 3 most recent mixes in cacheDir.
+        const entries = await readdir(cacheDir, { withFileTypes: true }).catch(() => []);
+        const mixes: Array<{ full: string; mtimeMs: number }> = [];
+        for (const entry of entries) {
+          if (!entry.isFile() || !/^mix-[\da-f]+\.wav$/iu.test(entry.name)) continue;
+          const full = path.join(cacheDir, entry.name);
+          const info = await stat(full).catch(() => undefined);
+          if (info) mixes.push({ full, mtimeMs: info.mtimeMs });
+        }
+        mixes.sort((a, b) => b.mtimeMs - a.mtimeMs);
+        if (mixes.length > 3) {
+          await Promise.allSettled(mixes.slice(3).map(item => rm(item.full, { force: true })));
+        }
+        return cachedMixed;
+      }
+
+      const mixed = path.join(workspace, 'mixed.wav');
       let original: MixOptions['original'];
-      if (plan.audio.originalEnabled) {
-        if (!plan.input.sourceVideoPath) throw new Error('工程没有原始视频，无法保留原声');
+      if (plan.audio.originalEnabled && plan.input.sourceVideoPath) {
         const metadata = await new FfprobeMediaProbe(this.tools.ffprobePath).probe(plan.input.sourceVideoPath);
         if (!metadata.hasAudio) throw new Error('原始视频没有音轨，无法保留原声');
         original = { path: plan.input.sourceVideoPath, volume: plan.audio.originalVolume, ducking: plan.audio.originalDucking,

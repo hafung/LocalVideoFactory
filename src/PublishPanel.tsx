@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Copy, Package, Sparkles } from 'lucide-react';
 import { publishCopy, publishingPlatforms, type PublishDraft, type PublishingPlatform } from '../shared/publishing';
 import './publishing.css';
@@ -18,6 +18,17 @@ interface Props {
 export function PublishPanel({ title = '', evidence, durationMs, width, height, disabled, playhead, applyAspect, onExport }: Props) {
   const [draft, setDraft] = useState<PublishDraft>(() => ({ platform: 'general', frameMs: Math.min(1000, Math.round(durationMs / 2)),
     coverTitle: title.slice(0, 54), title: title.slice(0, 120), description: '', tags: '' }));
+  const prevTitleRef = useRef(title);
+  useEffect(() => {
+    if (prevTitleRef.current === title) return;
+    const prev = prevTitleRef.current;
+    prevTitleRef.current = title;
+    setDraft(current => ({
+      ...current,
+      coverTitle: current.coverTitle === prev.slice(0, 54) ? title.slice(0, 54) : current.coverTitle,
+      title: current.title === prev.slice(0, 120) ? title.slice(0, 120) : current.title
+    }));
+  }, [title]);
   const [drafting, setDrafting] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -54,8 +65,11 @@ export function PublishPanel({ title = '', evidence, durationMs, width, height, 
       </select></label>
       {differentAspect && <div className="publish-hint"><span>建议视频画幅 {suggested} · 当前 {aspect}</span>
         {applyAspect && <button type="button" onClick={() => applyAspect(suggested)}>应用推荐画幅</button>}</div>}
-      <label>封面帧（成片秒数）<input type="number" min="0" max={maxTime / 1000} step="0.001" value={frameMs / 1000}
-        onChange={event => change({ frameMs: Math.round(Math.max(0, Number(event.target.value)) * 1000) })}/></label>
+      <label>封面帧（成片秒数）<input type="number" min="0" max={maxTime / 1000} step="0.001" value={Number.isFinite(frameMs) ? frameMs / 1000 : 0}
+        onChange={event => {
+          const parsed = Number(event.target.value);
+          if (Number.isFinite(parsed)) change({ frameMs: Math.min(maxTime, Math.max(0, Math.round(parsed * 1000))) });
+        }}/></label>
       {playhead && <button className="publish-use-frame" type="button" onClick={() => {
         const at = playhead(); if (at !== undefined && Number.isFinite(at)) change({ frameMs: Math.min(maxTime, Math.max(0, Math.round(at * 1000))) });
       }}>用预览当前位置</button>}
@@ -70,7 +84,7 @@ export function PublishPanel({ title = '', evidence, durationMs, width, height, 
         <button type="button" className="publish-primary" onClick={() => onExport({ ...draft, frameMs })}><Package size={14}/> 保存 MP4、封面和文案</button>
       </div>
     </fieldset>
-    {drafting && <p className="publish-hint" role="status">本地模型正在起草文案…</p>}
+    {drafting && <p className="publish-hint" role="status">AI 正在起草文案…</p>}
     {quote && <p className="publish-hint">依据原文「{quote}」。请核对措辞和数字后再使用。</p>}
     {notice && <p className="publish-hint" role="status">{notice}</p>}
     {error && <p className="publish-error" role="alert">{error}</p>}

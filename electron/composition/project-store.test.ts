@@ -57,6 +57,12 @@ describe('EditPlanStore', () => {
     expect(cleaned.freedBytes).toBeGreaterThan(0);
     expect(await readFile(path.join(root, 'proj-new', 'preview', 'r1', 'index.html'), 'utf8')).toBe('keep');
 
+    // Even when export bumps revision (e.g. to 5) without creating preview/r5, clearTempPreviews preserves the latest existing preview/r1.
+    await mkdir(path.join(root, 'proj-new', 'preview', 'r0'), { recursive: true });
+    await writeFile(path.join(root, 'proj-new', 'preview', 'r0', 'index.html'), 'older');
+    await store.clearTempPreviews({ id: 'proj-new', revision: 5 });
+    expect(await readFile(path.join(root, 'proj-new', 'preview', 'r1', 'index.html'), 'utf8')).toBe('keep');
+
     await store.delete('proj-old');
     expect((await store.list()).map(item => item.id)).toEqual(['proj-new']);
 

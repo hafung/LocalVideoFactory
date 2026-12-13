@@ -211,6 +211,12 @@ export function TalkFramingPanel({
                     const next = Number(event.currentTarget.value);
                     if (next !== framing.x) commit({ x: next });
                   }}
+                  onKeyUp={event => {
+                    if (event.key.startsWith('Arrow')) {
+                      const next = Number(event.currentTarget.value);
+                      if (next !== framing.x) commit({ x: next });
+                    }
+                  }}
                 />
               </label>
               <label className="talk-inline-range">
@@ -226,6 +232,12 @@ export function TalkFramingPanel({
                   onPointerUp={event => {
                     const next = Number(event.currentTarget.value);
                     if (next !== framing.y) commit({ y: next });
+                  }}
+                  onKeyUp={event => {
+                    if (event.key.startsWith('Arrow')) {
+                      const next = Number(event.currentTarget.value);
+                      if (next !== framing.y) commit({ y: next });
+                    }
                   }}
                 />
               </label>

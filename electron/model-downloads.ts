@@ -489,9 +489,12 @@ export class ModelDownloader {
   }
   private async importLocal(file: Descriptor, sources: LocalModelSources, signal: AbortSignal): Promise<boolean> {
     const target = path.resolve(this.root, file.path);
+    const samePath = (a: string, b: string) => process.platform === 'win32'
+      ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+      : path.resolve(a) === path.resolve(b);
     for (const source of localModelFiles(file.path, sources)) {
       signal.throwIfAborted();
-      if (source === target) continue;
+      if (samePath(source, target)) continue;
       const info = await stat(source).catch(() => undefined);
       if (!info?.isFile() || !info.size || (file.size && info.size !== file.size)) continue;
       this.update({ activity: 'importing', message: `正在导入并校验 ${file.path}…` });
@@ -577,6 +580,7 @@ export class ModelDownloader {
             (downloadedBytes, totalBytes) => this.update({ downloadedBytes, totalBytes }), undefined, this.request);
         }
         const temporary = await mkdtemp(path.join(this.root, '.extract-'));
+        let extractedOk = false;
         try {
           this.update({ activity: 'extracting', message: '正在解压并校验 SenseVoice 字幕模型…' });
           await promisify(execFile)(process.platform === 'win32' ? 'tar.exe' : 'tar',
@@ -589,9 +593,10 @@ export class ModelDownloader {
             await mkdir(path.dirname(path.join(this.root, file.path)), { recursive: true });
             await rename(path.join(temporary, file.member), path.join(this.root, file.path));
           }
+          extractedOk = true;
         } finally {
           await rm(temporary, { recursive: true, force: true });
-          await rm(target, { force: true });
+          if (extractedOk) await rm(target, { force: true });
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
