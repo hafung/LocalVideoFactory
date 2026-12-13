@@ -13,7 +13,7 @@ Two local workflows in one desktop app, with a shared media library, saved prese
 [简体中文](README.md) · [English](README.en.md) · [Download for Windows](https://github.com/hafung/LocalVideoFactory/releases/latest) · [Run from source](docs/building.md) · [Issues](https://github.com/hafung/LocalVideoFactory/issues)
 
 [![CI](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml)
-[![Source](https://img.shields.io/badge/source-v0.5.1-d9ff69?labelColor=17181d)](package.json)
+[![Source](https://img.shields.io/badge/source-v0.6.0-d9ff69?labelColor=17181d)](package.json)
 [![Windows](https://img.shields.io/badge/desktop-Windows_x64-0078D4)](docs/building.md)
 [![Local AI](https://img.shields.io/badge/inference-local_CPU-6d5efc)](#a-local-ai-production-stack)
 [![License](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
@@ -41,7 +41,7 @@ Preview the result in the studio, then adjust footage and captions with scene ca
 
 ## A production line, from script to screen
 
-Switch between **Script to Video** and **Talking-Head Studio** at the top—both share your media library, creative presets, and model settings. **Talking-Head Studio** keeps your original voice, tightens long pauses, suggests filler cuts, refines captions, and offers both corner overlays and a **Knowledge Presenter PiP layout** (dynamic visual stage + rounded/circular speaker window in 3 themes: Midnight Blue, Warm Whiteboard, and Obsidian). Both workflows export MP4, cover images, and post copy. [Talking-head guide (ZH)](docs/talking-head.zh-CN.md)
+Switch between **Script to Video** and **Talking-Head Studio** at the top—both share your media library, creative presets, and model settings. **Talking-Head Studio** keeps your original voice, tightens long pauses automatically, and offers a unified document-style transcript workspace with **AI Script Polish** (using your configured external OpenAI-compatible LLM API or local Qwen model to cut restarts, rambling repetition, off-topic filler, and meaningless hesitation words across 3 intensities—Smooth, Concise, Highlight—snapped cleanly to acoustic silence boundaries with one-click per-sentence restore or full undo). It also offers corner overlays, a **Knowledge Presenter PiP layout** (3 themes: Midnight Blue, Warm Whiteboard, Obsidian), and **AI Highlight Clips** for slicing long recordings into standalone 30–90s shorts. Both workflows export MP4, cover images, and post copy. [Talking-head guide (ZH)](docs/talking-head.zh-CN.md)
 
 ```text
 Script + optional source video / local asset folder group
@@ -64,7 +64,7 @@ Word or phrase highlights + narration / original audio / BGM mix
 | 🎨 **6 packaging templates & presets** | Editorial Clean, Knowledge Slides, Commerce Hook, Product Showcase, Cinema Minimal, and Paper Whiteboard (SVG stroke animation). Switch templates, fonts, 4 safe caption positions (including lower-middle above platform overlays), and sizes in 1 second, and save Creation Presets. |
 | 🔤 **Commercial-safe video font library** | 5 built-in font presets + one-click downloads for 4 SIL OFL open-source CJK fonts (Smiley Sans, LXGW WenKai, Noto Serif SC, Noto Sans SC) + custom local `.ttf/.otf/.woff2` import across both modes. |
 | 📊 **Editable Knowledge Slides across all templates** | 6 structured slide layouts (Title Card, Big Stat, Bullet List, Comparison, Process Steps, Quote Callout) editable per scene on any of the 6 templates with 1-second preview refresh. |
-| 🎥 **Talking-Head Studio & Presenter PiP** | Debounced auto-save transcript rows, modal visual overlays, instant below-preview toggle for Fullscreen / Presenter PiP (3 themes: Midnight, Whiteboard, Obsidian), and synchronized playback-rate export (MP4/SRT/ASS). |
+| 🎥 **AI Script Polish & Presenter PiP** | Unified transcript workspace with **AI Script Polish** (Smooth / Concise / Highlight modes to cut restarts, rambling, and contextual fillers snapped to silence boundaries with instant per-sentence restore), one-click sentence cutting, debounced auto-save captions, 1-second Fullscreen / Presenter PiP toggle (3 themes), synchronized speed export, and **AI Highlight Clips** for long recordings. |
 | 🧠 **Local AI & OpenAI-compatible APIs** | Run Qwen3.5-4B locally on CPU or connect external OpenAI-compatible LLM / VLM / TTS APIs. Supports 2×2 collage AI vision tagging (cached permanently by SHA-256) and multimodal source selection. |
 | 📁 **Folder asset groups & offline mode** | Importing a folder automatically creates a media group; prioritize a specific shoot group or enable **Local-only offline mode** to keep projects completely self-contained. |
 | 🎙️ **Narration & voice cloning** | Qwen3-TTS 1.7B generates speech locally on CPU with reusable `.qvoice` reference profiles, alongside optional external TTS providers. |

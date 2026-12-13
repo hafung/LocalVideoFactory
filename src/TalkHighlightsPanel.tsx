@@ -71,7 +71,7 @@ export function TalkHighlightsPanel({ project, width, height, disabled, onBusy, 
       {finding && <button onClick={() => void talk?.cancelHighlights(project.id)}>取消分析</button>}
       <button disabled={locked} onClick={() => setEdit({ title: '', start: '0', end: sec(Math.min(30_000, project.source.durationMs)) })}><Plus size={14}/> 手动添加</button>
     </div>
-    {finding && <p className="talk-hint" role="status">本地模型正在阅读转写并校准片段首尾…</p>}
+    {finding && <p className="talk-hint" role="status">AI 正在阅读转写并校准片段首尾…</p>}
     {error && <p className="talk-error" role="alert">{error}</p>}
     {notice && <p className="talk-notice" role="status">{notice}</p>}
     {edit && <div className="talk-manual highlight-edit">

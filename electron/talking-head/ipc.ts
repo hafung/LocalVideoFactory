@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { TalkCreateSchema, TalkProjectSchema, TalkUpdateSchema, TalkVoiceAuditionSchema, TalkHighlightEditSchema,
+import { TalkCreateSchema, TalkProjectSchema, TalkUpdateSchema, TalkVoiceAuditionSchema, TalkHighlightEditSchema, TalkPolishRequestSchema,
   talkCanvas, type TalkProject, type TalkResult,
   type TalkProgress, type TalkExportProgress } from '../../shared/talking-head.js';
 import { PublishDraftSchema } from '../../shared/publishing.js';
@@ -15,6 +15,7 @@ import { compileTalkTemplate } from './compiler.js';
 import { resolveTalkAssets } from './assets.js';
 import { talkSrt, talkAss } from './captions.js';
 import { editTalkHighlight, findTalkHighlights, highlightProject } from './highlights.js';
+import { polishTalkProject } from './polish.js';
 import { LocalLlamaScenePlanner, type ContentModel } from '../composition/scene-planner.js';
 import { cachedPublishVideo, publishDestination, writePublishBundle } from '../publishing.js';
 import { HyperframesPreviewRenderer, type RendererTools } from '../renderers/hyperframes.js';
@@ -46,7 +47,12 @@ export function registerTalkingHead(deps: Dependencies) {
   const exports = new Map<string, { controller: AbortController; renderer: HyperframesPreviewRenderer }>();
   const operations = new Set<AbortController>();
   const highlightJobs = new Map<string, AbortController>();
+  const polishJobs = new Map<string, AbortController>();
   const lastPreview = new Map<string, string>();
+  const resolveContentModel = () => {
+    const paths = deps.sceneModelPaths();
+    return deps.createContentModel?.() ?? (paths.modelPath && paths.enginePath ? new LocalLlamaScenePlanner(() => paths) : undefined);
+  };
   const tools = () => {
     const value = deps.mediaTools();
     if (!value) throw new Error('口播精剪需要 FFmpeg 和 ffprobe');
@@ -165,6 +171,30 @@ export function registerTalkingHead(deps: Dependencies) {
       return await prepare(project, controller.signal, () => store.save(project));
     } finally { locks.delete(id); operations.delete(controller); }
   });
+  ipcMain.handle('talk:polish', async (_event, idValue: unknown, value: unknown) => {
+    const id = idSchema.parse(idValue), input = TalkPolishRequestSchema.parse(value);
+    const model = resolveContentModel();
+    if (!model) throw new Error('请在「创作设置」中配置外部 LLM API 或本地分镜模型后再使用 AI 精剪');
+    return withProject(id, input.revision, async project => {
+      const controller = new AbortController();
+      polishJobs.set(id, controller); operations.add(controller);
+      try {
+        const polished = await polishTalkProject(
+          project,
+          { mode: input.mode, goal: input.goal },
+          (prompt, data, signal) => model.json(prompt, data, signal, undefined, 2400),
+          controller.signal
+        );
+        controller.signal.throwIfAborted();
+        const prepared = await prepare(polished.project, controller.signal, () => store.save(polished.project));
+        return { ...prepared, summary: polished.summary };
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error('已取消 AI 精剪');
+        throw error;
+      } finally { model.dispose(); polishJobs.delete(id); operations.delete(controller); }
+    });
+  });
+  ipcMain.handle('talk:cancel-polish', (_event, id: unknown) => polishJobs.get(idSchema.parse(id))?.abort());
   ipcMain.handle('talk:audition-voice', async (_event, idValue: unknown, value: unknown) => {
     const id = idSchema.parse(idValue), request = TalkVoiceAuditionSchema.parse(value);
     const controller = new AbortController(); operations.add(controller);
@@ -177,9 +207,7 @@ export function registerTalkingHead(deps: Dependencies) {
   ipcMain.handle('talk:highlights', (_event, id: unknown) => store.readHighlights(idSchema.parse(id)));
   ipcMain.handle('talk:find-highlights', async (_event, idValue: unknown, value: unknown) => {
     const id = idSchema.parse(idValue), input = z.object({ revision: revisionSchema, goal: z.string().trim().max(240) }).strict().parse(value);
-    const paths = deps.sceneModelPaths();
-    const createModel = () => deps.createContentModel?.() ?? (paths.modelPath && paths.enginePath ? new LocalLlamaScenePlanner(() => paths) : undefined);
-    const probeModel = createModel();
+    const probeModel = resolveContentModel();
     if (!probeModel) throw new Error('请在创作设置中启用外部 LLM API 或本地分镜模型，或手动添加片段');
     return withProject(id, input.revision, async project => {
       const controller = new AbortController();

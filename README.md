@@ -13,7 +13,7 @@
 [简体中文](README.md) · [English](README.en.md) · [下载 Windows 版](https://github.com/hafung/LocalVideoFactory/releases/latest) · [源码运行](docs/building.md) · [反馈建议](https://github.com/hafung/LocalVideoFactory/issues)
 
 [![CI](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml)
-[![Source](https://img.shields.io/badge/source-v0.5.1-d9ff69?labelColor=17181d)](package.json)
+[![Source](https://img.shields.io/badge/source-v0.6.0-d9ff69?labelColor=17181d)](package.json)
 [![Windows](https://img.shields.io/badge/desktop-Windows_x64-0078D4)](docs/building.md)
 [![Local AI](https://img.shields.io/badge/inference-local_CPU-6d5efc)](#本地-ai-创作栈)
 [![License](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
@@ -41,7 +41,7 @@ https://github.com/user-attachments/assets/723e1f45-4b08-49d9-9ba9-29a704ffc896
 
 ## 从文案到成片，一条流水线
 
-顶部可以切换 **文案成片** 和 **口播精剪**，两种模式共用素材库、创作预设与模型设置。**口播精剪**保留本人原声，可缩短长停顿、试听口头语建议、校正字幕，既支持四角卡片/图解/B-roll 叠层，也支持**知识讲解画中画布局**（主画面展示动态图文，真人口播退居角落圆角/圆形小窗，提供深蓝科普、温暖白板、极简深黑 3 套主画面主题）。启用本地或云端大模型后，还可按发布目的提取待试听的精彩片段。两个模式都可导出包含 MP4、封面和文案的发布包。[口播功能说明](docs/talking-head.zh-CN.md)
+顶部可以切换 **文案成片** 和 **口播精剪**，两种模式共用素材库、创作预设与模型设置。**口播精剪**保留本人原声，自动缩短长停顿，并支持**文档式逐句剪除/恢复**与 **AI 文案精剪**（调用外部 OpenAI 兼容 LLM API 或本地模型，按**顺畅自然 / 干货精简 / 极致浓缩**三档及自定义要求智能剪除卡壳重说、啰嗦铺垫与无意义口头语，并自动贴合静音边界下刀，支持单句恢复与一键撤销）；画面侧支持四角卡片/图解/B-roll 叠层与**知识讲解画中画布局**（深蓝科普、温暖白板、极简深黑 3 套主画面主题）；长视频还可通过 **AI 切片** 按发布目的拆出多条 30–90 秒独立高光短片。两个模式都可导出包含 MP4、封面和文案的发布包。[口播功能说明](docs/talking-head.zh-CN.md)
 
 ```text
 文案 + 可选原始视频 / 实拍素材组
@@ -64,7 +64,7 @@ AI 理解文案，规划分镜、素材检索词与动态图文卡片
 | 🎨 **6 套成片视觉包装模板** | 观点口播、知识科普图文、电商卖点、产品演示、电影叙事、手绘白板（SVG 描边动画）；1 秒无损切换模板、字体、4 档安全区字幕位置（含中下避声明遮挡）与字号，可保存为「我的创作预设」 | 反复套模版、重建整条工程 |
 | 🔤 **成片字体库（免费商用 + 本地导入）** | 内置 5 套字族预设，支持在创作设置一键下载 4 款 SIL OFL 免费商用中文字体（得意黑 / 霞鹜文楷 / 思源宋体 / 思源黑体）或导入本地 `.ttf/.otf/.woff2`，文案成片与口播精剪同步生效 | 摆脱单调系统默认字体、规避商用版权风险 |
 | 📊 **全模板结构化知识图文卡** | 内置标题卡、大数字、要点列表、左右对比、步骤流程、金句引用 6 种动态图文，全部 6 套模板的任意分镜均支持「编辑图文 / 改为图文卡」并 1 秒刷新预览 | 为科普/干货视频手动做 PPT 或 AE 动效 |
-| 🎥 **口播精剪与讲解画中画** | 防抖自动保存字幕、紧凑单句行补画面；预览下方 1 秒切换全屏口播 / 讲解画中画（深蓝科普 / 温暖白板 / 极简深黑 3 套主题）与真·成片倍速（MP4/SRT/ASS 同步加速） | 手动抠画中画、反复保存字幕与调倍速 |
+| 🎥 **AI 文案精剪与讲解画中画** | 统一口播文稿工作区，支持 **AI 精剪**（顺畅自然 / 干货精简 / 极致浓缩三档去重说、去啰嗦与语义口头语，自动贴合静音边界、可单句恢复与一键撤销）、文档式逐句剪除、防抖自动保存字幕；预览下方 1 秒切换全屏口播 / 讲解画中画（3 套主题）与真·成片倍速（MP4/SRT/ASS 同步加速），并支持长视频 **AI 切片** | 逐句手工删废话与口误、手动抠画中画、反复保存字幕与调倍速 |
 | 🧠 **AI 分镜与多模态识图** | 支持本地 Qwen3.5-4B 或外部 OpenAI 兼容 LLM/VLM/TTS API；素材库支持四宫格拼图 AI 识图（SHA-256 指纹永久缓存）与多模态原片选段 | 逐句想画面、手工给海量本地视频打标签 |
 | 📁 **实拍素材组与离线控制** | 按文件夹导入自动成组，支持指定素材组优先命中与「仅使用本地素材」纯离线模式，自动过滤无意义编码名干扰 | 找不到对应拍摄批次、被无关在线素材串场 |
 | 🎙️ **自然配音与音色克隆** | Qwen3-TTS 1.7B 本地 CPU 配音、参考音频提取 `.qvoice` 音色，也支持接入兼容 OpenAI 协议的外部 TTS 服务 | 反复录制旁白或被单一声音限制 |

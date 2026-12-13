@@ -11,10 +11,13 @@ import {
   RefreshCw,
   RotateCcw,
   Scissors,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
+  Undo2,
   Upload,
+  Wand2,
   X
 } from 'lucide-react';
 import { TalkVoiceEnhancement } from './TalkVoiceEnhancement';
@@ -24,8 +27,12 @@ import { PublishPanel } from './PublishPanel';
 import { patchHyperframesPlayer } from './fix-player-icon';
 import {
   defaultTalkFraming,
+  mergeTalkRanges,
   sourceToTalkTime,
   talkDuration,
+  type TalkCut,
+  type TalkCutKind,
+  type TalkPolishMode,
   type TalkProject,
   type TalkResult,
   type TalkProgress,
@@ -49,8 +56,24 @@ const clock = (ms: number) => {
   return mins > 0 ? `${mins}:${secs}` : `${secs}s`;
 };
 const nonLexicalOnly = /^[\p{P}\p{S}\s]+$/u;
-const strengthNames = { light: '轻度', natural: '自然', tight: '紧凑' };
+const strengthNames: Record<TalkProject['strength'], string> = { light: '轻度', natural: '自然', tight: '紧凑' };
 const revealNames = { sentence: '整句出现', character: '逐字出现', phrase: '逐词组出现' };
+const polishModes: Array<{ id: TalkPolishMode; title: string; desc: string; recommended?: boolean }> = [
+  { id: 'smooth', title: '顺畅自然', desc: '只去卡壳重说和多余口头语，保留完整表达' },
+  { id: 'concise', title: '干货精简', desc: '删啰嗦铺垫与重复表述，节奏更紧凑', recommended: true },
+  { id: 'highlight', title: '极致浓缩', desc: '只保留核心观点与关键论据，大幅提速' }
+];
+const cutKindMeta: Record<TalkCutKind, { label: string; short: string; tone: string }> = {
+  pause: { label: '长停顿', short: '停顿', tone: 'pause' },
+  filler: { label: '口头语', short: '口头语', tone: 'filler' },
+  restart: { label: '卡壳重说', short: '重说', tone: 'restart' },
+  redundant: { label: '啰嗦重复', short: '啰嗦', tone: 'redundant' },
+  offtopic: { label: '铺垫偏题', short: '铺垫', tone: 'offtopic' },
+  manual: { label: '手动剪除', short: '已剪除', tone: 'manual' }
+};
+const formatSavedDuration = (ms: number) => ms >= 60_000
+  ? `${Math.floor(ms / 60_000)} 分 ${((ms % 60_000) / 1000).toFixed(1)} 秒`
+  : `${(ms / 1000).toFixed(1)} 秒`;
 const overlayTypeLabels: Record<TalkOverlay['type'], string> = {
   callout: '重点卡片',
   whiteboard: '手绘图解',
@@ -81,8 +104,15 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   const [exportJob, setExportJob] = useState<string>();
   const [exportProgress, setExportProgress] = useState<TalkExportProgress>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [tab, setTab] = useState<'captions' | 'cuts'>('captions');
-  const [captionFilter, setCaptionFilter] = useState<'all' | 'overlays'>('all');
+  const [captionFilter, setCaptionFilter] = useState<'all' | 'removed' | 'overlays'>('all');
+  const [polishOpen, setPolishOpen] = useState(false);
+  const [polishMode, setPolishMode] = useState<TalkPolishMode>('concise');
+  const [polishGoal, setPolishGoal] = useState('');
+  const [polishBusy, setPolishBusy] = useState(false);
+  const [polishError, setPolishError] = useState('');
+  const [aiEngineInfo, setAiEngineInfo] = useState<{ kind: 'external' | 'local' | 'none'; label: string }>({ kind: 'none', label: '检测模型…' });
+  const [cutsModalOpen, setCutsModalOpen] = useState(false);
+  const [cutsFilter, setCutsFilter] = useState<'all' | 'pause' | 'content'>('all');
   const [highlightsOpen, setHighlightsOpen] = useState(false);
   const [highlightBusy, setHighlightBusy] = useState(false);
   const [manualStart, setManualStart] = useState('0');
@@ -114,7 +144,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   projectRef.current = project;
   draftsRef.current = drafts;
 
-  const pending = busy || !!job || !!exportJob || highlightBusy;
+  const pending = busy || !!job || !!exportJob || highlightBusy || polishBusy;
   const framing = project?.framing ?? defaultTalkFraming;
 
   const accept = useCallback((next: TalkResult, clearDrafts = true) => {
@@ -202,7 +232,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
       generationReceived.current = true;
       if (jobRef.current && jobRef.current !== event.jobId) return;
       setProgress(event);
-      if (event.result) { accept(event.result); setSourcePath(''); setNotice('长停顿已自动缩短，右侧可直接改字、补画面或核对气口。'); }
+      if (event.result) { accept(event.result); setSourcePath(''); setNotice('口播已就绪：长停顿已自动处理，可用右侧「AI 精剪」进一步去啰嗦与口误。'); }
       if (['complete', 'cancelled', 'error'].includes(event.phase)) {
         finishedJobs.current.add(event.jobId);
         jobRef.current = undefined; setJob(undefined); setBusy(false);
@@ -225,7 +255,31 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     return () => { mounted = false; unsubscribe(); unsubscribeExport(); };
   }, [accept]);
 
-  useEffect(() => { if (active) void refreshStatus(); }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    void refreshStatus();
+  }, [active]);
+  useEffect(() => {
+    if (!active || (!polishOpen && dialogOpen)) return;
+    let mounted = true;
+    const bridge = desktop();
+    if (!bridge?.externalLlmStatus && !bridge?.sceneModelStatus) return;
+    void Promise.all([
+      bridge.externalLlmStatus?.().catch(() => undefined),
+      bridge.sceneModelStatus?.().catch(() => undefined)
+    ]).then(([external, local]) => {
+      if (!mounted) return;
+      if (external?.enabled && external.model?.trim()) {
+        setAiEngineInfo({ kind: 'external', label: `外部 LLM · ${external.model.trim()}` });
+      } else if (local?.configured) {
+        const name = local.modelPath ? local.modelPath.split(/[\\/]/u).at(-1)?.replace(/\.gguf$/iu, '') : '本地模型';
+        setAiEngineInfo({ kind: 'local', label: `本地模型 · ${name || 'Qwen'}` });
+      } else {
+        setAiEngineInfo({ kind: 'none', label: '未配置 LLM 模型' });
+      }
+    });
+    return () => { mounted = false; };
+  }, [active, polishOpen, dialogOpen]);
   useEffect(() => desktop()?.onModelSetupProgress?.(value => {
     if (value.state === 'ready' || value.state === 'error') void refreshStatus();
   }), []);
@@ -251,16 +305,18 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
   }, [sourcePreview, result?.preview.sourceUrl]);
 
   useEffect(() => {
-    if (!active || (!sourcePreview && !overlayModalCueId && !highlightsOpen)) return;
+    if (!active || (!sourcePreview && !overlayModalCueId && !highlightsOpen && !cutsModalOpen && !polishOpen)) return;
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (sourcePreview) { sourceRef.current?.pause(); setSourcePreview(undefined); return; }
       if (overlayModalCueId && !busy) { setOverlayModalCueId(undefined); return; }
-      if (highlightsOpen && !highlightBusy) { setHighlightsOpen(false); }
+      if (cutsModalOpen && !busy) { setCutsModalOpen(false); return; }
+      if (highlightsOpen && !highlightBusy) { setHighlightsOpen(false); return; }
+      if (polishOpen && !polishBusy) { setPolishOpen(false); }
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
-  }, [active, sourcePreview, overlayModalCueId, highlightsOpen, busy, highlightBusy]);
+  }, [active, sourcePreview, overlayModalCueId, cutsModalOpen, highlightsOpen, polishOpen, busy, highlightBusy, polishBusy]);
 
   async function chooseSource() {
     setError('');
@@ -393,20 +449,109 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
     });
   }
 
+  async function runAiPolish() {
+    if (!projectRef.current || !api()?.polish || pending) return;
+    if (Object.keys(draftsRef.current).length > 0) {
+      const saved = await flushDrafts();
+      if (!saved) return;
+    }
+    const current = projectRef.current;
+    if (!current) return;
+    setPolishBusy(true); setPolishError(''); setError(''); setNotice('');
+    try {
+      const polished = await api()!.polish(current.id, {
+        revision: current.revision,
+        mode: polishMode,
+        goal: polishGoal.trim()
+      });
+      accept(polished, false);
+      setPolishOpen(false);
+      if (polished.summary.totalAiCuts > 0) {
+        const parts: string[] = [];
+        if (polished.summary.addedCuts > 0) parts.push(`精简 ${polished.summary.addedCuts} 句`);
+        if (polished.summary.appliedFillers > 0) parts.push(`清理 ${polished.summary.appliedFillers} 处口头语`);
+        setNotice(`AI 精剪完成：${parts.join('、')}，共省下 ${formatSavedDuration(polished.summary.removedMs)}；任意句子均可一键恢复。`);
+      } else {
+        setNotice('当前口播已经很紧凑，AI 没有发现需要删减的啰嗦或口误。');
+      }
+    } catch (err) {
+      setPolishError(messageOf(err));
+    } finally {
+      setPolishBusy(false);
+    }
+  }
+
+  async function clearAiPolish() {
+    if (!projectRef.current || pending) return;
+    await update({ clearAiPolish: true }, false);
+    setNotice('已撤销 AI 精剪，保留原有的停顿处理、字幕修改与画面增强。');
+  }
+
+  function handleStrengthSelect(nextStrength: TalkProject['strength']) {
+    setStrength(nextStrength);
+    if (project && !sourcePath && nextStrength !== project.strength) {
+      void update({ strength: nextStrength }, false);
+    }
+  }
+
   const dirty = Object.keys(drafts).length > 0;
   const removed = project ? project.source.durationMs - talkDuration(project) : 0;
   const overlayByCue = new Map((project?.overlays ?? []).map(overlay => [overlay.cueId, overlay]));
-  const visibleCues = (project?.cues ?? []).filter(cue => {
+  const appliedNonPauseRanges = project
+    ? mergeTalkRanges(project.cuts.filter(cut => cut.applied && cut.kind !== 'pause'))
+    : [];
+  const appliedCutByCue = new Map<string, TalkCut>();
+  if (project) {
+    for (const cut of project.cuts) {
+      if (cut.applied && cut.cueId) appliedCutByCue.set(cut.cueId, cut);
+    }
+  }
+  function findCueCut(cue: TalkProject['cues'][number]): TalkCut | undefined {
+    const direct = appliedCutByCue.get(cue.id);
+    if (direct) return direct;
+    const cueLen = cue.endMs - cue.startMs;
+    if (cueLen <= 0 || !project) return undefined;
+    let covered = 0;
+    for (const range of appliedNonPauseRanges) {
+      const overlap = Math.min(cue.endMs, range.endMs) - Math.max(cue.startMs, range.startMs);
+      if (overlap > 0) covered += overlap;
+    }
+    if (covered / cueLen < 0.85) return undefined;
+    return project.cuts.find(cut => cut.applied && cut.kind !== 'pause' && cut.startMs < cue.endMs && cut.endMs > cue.startMs);
+  }
+
+  const lexicalCues = (project?.cues ?? []).filter(cue => {
     const raw = cue.originalText.trim();
     const cur = (drafts[cue.id] ?? cue.text).trim();
-    // Hide legacy ASR orphan punctuation cues like a standalone "。"
-    if (nonLexicalOnly.test(raw) && raw === cur && !overlayByCue.has(cue.id)) return false;
-    if (captionFilter === 'overlays' && !overlayByCue.has(cue.id)) return false;
+    return !(nonLexicalOnly.test(raw) && raw === cur && !overlayByCue.has(cue.id));
+  });
+  const removedCueCount = lexicalCues.filter(cue => Boolean(findCueCut(cue))).length;
+  const activeFilter = (captionFilter === 'removed' && removedCueCount === 0) || (captionFilter === 'overlays' && (project?.overlays.length ?? 0) === 0)
+    ? 'all'
+    : captionFilter;
+  const visibleCues = lexicalCues.filter(cue => {
+    if (activeFilter === 'overlays' && !overlayByCue.has(cue.id)) return false;
+    if (activeFilter === 'removed' && !findCueCut(cue)) return false;
     if (cueQuery && !`${cue.originalText}${drafts[cue.id] ?? cue.text}`.includes(cueQuery)) return false;
     return true;
   });
   const displayedCues = visibleCues.slice(0, 250);
-  const pendingFillers = (project?.cuts ?? []).filter(cut => !cut.applied && !cut.decided).length;
+  const pauseCutList = (project?.cuts ?? []).filter(cut => cut.kind === 'pause');
+  const activePauseCount = pauseCutList.filter(cut => cut.applied).length;
+  const undecidedFillerCount = (project?.cuts ?? []).filter(cut => cut.kind === 'filler' && !cut.applied && !cut.decided).length;
+  const aiActiveCuts = (project?.cuts ?? []).filter(cut => cut.origin === 'ai' && cut.applied);
+  const aiBreakdown = {
+    restart: aiActiveCuts.filter(cut => cut.kind === 'restart').length,
+    redundant: aiActiveCuts.filter(cut => cut.kind === 'redundant').length,
+    offtopic: aiActiveCuts.filter(cut => cut.kind === 'offtopic').length,
+    filler: aiActiveCuts.filter(cut => cut.kind === 'filler').length
+  };
+  const hasAiCuts = (project?.cuts ?? []).some(cut => cut.origin === 'ai');
+  const modalCuts = (project?.cuts ?? []).filter(cut => {
+    if (cutsFilter === 'pause') return cut.kind === 'pause';
+    if (cutsFilter === 'content') return cut.kind !== 'pause';
+    return true;
+  });
   const modalCue = overlayModalCueId ? project?.cues.find(item => item.id === overlayModalCueId) : undefined;
   const modalExistingOverlay = overlayModalCueId ? overlayByCue.get(overlayModalCueId) : undefined;
 
@@ -416,7 +561,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
         <div className="pane-heading">
           <span>TALKING HEAD</span>
           <h1>保留你的表达，<br/>剪出自然节奏。</h1>
-          <p>导入真人口播，自动去停顿，实时改字幕与配画面。</p>
+          <p>导入真人口播，自动处理停顿，AI 精剪啰嗦与口误，实时改字幕与配画面。</p>
         </div>
 
         <div className="talk-import">
@@ -427,22 +572,29 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
           </button>
         </div>
 
-        <label className="talk-field">
-          <span>去停顿强度</span>
-          <select aria-label="口播剪辑强度" disabled={pending} value={strength} onChange={event => setStrength(event.target.value as typeof strength)}>
-            {Object.entries(strengthNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
+        <div className="talk-field talk-strength-field">
+          <div className="talk-strength-head">
+            <span>自动去停顿</span>
+            <small>{project && !sourcePath ? '点击即时生效' : '导入时自动缩短长静音'}</small>
+          </div>
+          <div className="talk-seg talk-strength-seg" role="group" aria-label="去停顿强度">
+            {(Object.entries(strengthNames) as Array<[TalkProject['strength'], string]>).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                disabled={pending}
+                aria-pressed={strength === value}
+                onClick={() => handleStrengthSelect(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <button className="generate-button" disabled={pending || !sourcePath || !status.ready} onClick={() => void create()}>
           <Scissors size={17}/> {job ? '正在整理口播…' : '开始口播精剪'}
         </button>
-
-        {project && strength !== project.strength && !sourcePath && (
-          <button className="secondary-button" disabled={pending} onClick={() => void update({ strength })}>
-            应用「{strengthNames[strength]}」去停顿到当前口播
-          </button>
-        )}
 
         <p className={`talk-status ${status.ready ? 'ready' : ''}`} role="status">{status.message}</p>
         {!status.ready && <div className="talk-actions">
@@ -531,7 +683,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
           <details className="talk-section-box talk-audio">
             <summary>原声与配乐</summary>
             <TalkVoiceEnhancement key={project.id} project={project} disabled={pending} playerRef={playerRef}
-              canAudition={active && !sourcePreview && !overlayModalCueId && !highlightsOpen && !dialogOpen}
+              canAudition={active && !sourcePreview && !overlayModalCueId && !highlightsOpen && !cutsModalOpen && !dialogOpen}
               apply={voiceEnhancement => void update({ audio: { ...project.audio, voiceEnhancement } }, false)}/>
             <label className="talk-field">
               <span>原声音量 {Math.round(project.audio.voiceVolume * 100)}%</span>
@@ -574,7 +726,11 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
       <section className="talk-preview" aria-label="口播成片预览">
         <div className="talk-section-title">
           <h2>成片预览</h2>
-          {project && <small>已自动缩短 {seconds(removed)} · {seconds(result?.preview.durationMs ?? talkDuration(project))}</small>}
+          {project && (
+            <small className="talk-duration-stat">
+              {removed > 100 ? `已精简 ${formatSavedDuration(removed)} · ` : ''}成片 {clock(result?.preview.durationMs ?? talkDuration(project))}
+            </small>
+          )}
         </div>
 
         <div className={`talk-stage ${result ? 'has-video' : ''}`} style={result ? {
@@ -605,7 +761,7 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
             <button disabled={pending || autoSaving} onClick={() => void exportFile('ass')}>动态 ASS</button>
             <button
               disabled={pending || autoSaving}
-              title="从长口播中用 AI 提取高光短片单独导出"
+              title="从长口播中提取多段 30–90 秒高光短片单独导出（不改动当前主成片）"
               onClick={() => setHighlightsOpen(true)}
             >
               <Sparkles size={14}/> AI 切片
@@ -634,178 +790,336 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
         )}
       </section>
 
-      <section className="talk-editor" aria-label="口播精修">
+      <section className="talk-editor" aria-label="口播文稿与精剪">
         <div className="talk-editor-head">
-          <div className="talk-tabs" role="group" aria-label="精修内容">
-            <button disabled={highlightBusy} aria-pressed={tab === 'captions'} onClick={() => setTab('captions')}>
-              字幕与画面 {project && project.overlays.length > 0 ? <em className="talk-tab-badge">{project.overlays.length}</em> : null}
-            </button>
-            <button disabled={highlightBusy} aria-pressed={tab === 'cuts'} onClick={() => setTab('cuts')}>
-              停顿与气口 {project && project.cuts.length > 0 ? <em className={`talk-tab-badge ${pendingFillers > 0 ? 'is-warn' : ''}`}>{project.cuts.length}</em> : null}
-            </button>
+          <div className="talk-editor-titlebar">
+            <div className="talk-editor-title">
+              <h2>口播文稿</h2>
+              {project && (
+                <span className="talk-editor-count">
+                  {lexicalCues.length} 句{removedCueCount > 0 ? ` · 已剪 ${removedCueCount}` : ''}
+                </span>
+              )}
+              {project && (
+                <span className={`talk-sync-state ${autoSaving || busy ? 'is-busy' : dirty ? 'is-dirty' : ''}`} role="status">
+                  {autoSaving || busy ? <><Loader2 size={11} className="talk-spin"/> 同步中</> : dirty ? '待同步' : <><Check size={11}/> 已同步</>}
+                </span>
+              )}
+            </div>
+
+            {project && (
+              <button
+                type="button"
+                className={`talk-ai-trigger ${polishOpen || polishBusy ? 'is-active' : ''}`}
+                disabled={busy || !!job || !!exportJob || highlightBusy}
+                aria-expanded={polishOpen}
+                title="用 AI 按内容价值删去啰嗦、重说与多余口头语，让整条口播更紧凑"
+                onClick={() => { setPolishOpen(open => !open); setPolishError(''); }}
+              >
+                {polishBusy
+                  ? <><Loader2 size={13} className="talk-spin"/> 精剪中…</>
+                  : <><Wand2 size={13}/> AI 精剪</>}
+              </button>
+            )}
           </div>
 
-          {project && tab === 'captions' && (
+          {project && polishOpen && (
+            <div className="talk-polish-panel" role="region" aria-label="AI 文案精剪设置">
+              <div className="talk-polish-head">
+                <div>
+                  <div className="talk-polish-title-row">
+                    <strong>AI 文案精剪</strong>
+                    <button
+                      type="button"
+                      className={`talk-model-pill is-${aiEngineInfo.kind}`}
+                      disabled={polishBusy}
+                      title="点击前往「创作设置」切换外部 LLM API 或本地模型"
+                      onClick={openSettings}
+                    >
+                      {aiEngineInfo.label}
+                    </button>
+                  </div>
+                  <span>分析逐字稿内容价值，自动贴合静音边界剪除废话与口误</span>
+                </div>
+                <div className="talk-polish-head-actions">
+                  <button type="button" className="talk-link-btn" disabled={polishBusy} onClick={openSettings}>切换模型</button>
+                  <button type="button" className="talk-icon-close" aria-label="收起 AI 精剪" disabled={polishBusy} onClick={() => setPolishOpen(false)}>
+                    <X size={14}/>
+                  </button>
+                </div>
+              </div>
+
+              <div className="talk-polish-modes" role="radiogroup" aria-label="AI 精剪强度">
+                {polishModes.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={polishMode === item.id}
+                    disabled={polishBusy}
+                    className={`talk-polish-mode ${polishMode === item.id ? 'is-selected' : ''}`}
+                    onClick={() => setPolishMode(item.id)}
+                  >
+                    <div className="talk-polish-mode-top">
+                      <b>{item.title}</b>
+                      {item.recommended && <em>推荐</em>}
+                    </div>
+                    <span>{item.desc}</span>
+                  </button>
+                ))}
+              </div>
+
+              <input
+                aria-label="精剪补充要求"
+                className="talk-polish-goal"
+                type="text"
+                maxLength={240}
+                disabled={polishBusy}
+                value={polishGoal}
+                placeholder="补充要求（可选），例如：删掉开场寒暄，只留实操干货"
+                onChange={event => setPolishGoal(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !pending) void runAiPolish(); }}
+              />
+
+              <div className="talk-polish-footer">
+                {polishBusy ? (
+                  <>
+                    <span className="talk-polish-running"><Loader2 size={13} className="talk-spin"/> 正在阅读逐字稿并校准静音切点…</span>
+                    <button type="button" className="talk-ghost-btn" onClick={() => void api()?.cancelPolish(project.id)}>取消</button>
+                  </>
+                ) : (
+                  <>
+                    <span className="talk-polish-tip">非破坏性剪辑，完成后每句均可试听或一键恢复</span>
+                    <button type="button" className="talk-primary" disabled={pending || autoSaving} onClick={() => void runAiPolish()}>
+                      <Sparkles size={13}/> 开始 AI 精剪
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {polishError && (
+                <div className="talk-polish-error" role="alert">
+                  <span>{polishError}</span>
+                  {polishError.includes('创作设置') && (
+                    <button type="button" onClick={openSettings}>去配置外部 LLM</button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {project && !polishOpen && hasAiCuts && (
+            <div className="talk-polish-banner" role="status">
+              <div className="talk-polish-banner-info">
+                <Sparkles size={13}/>
+                <span>
+                  {aiActiveCuts.length > 0 ? `AI 精剪生效 · ${aiActiveCuts.length} 处` : 'AI 精剪记录已全部恢复'}
+                </span>
+                <div className="talk-polish-chips">
+                  {aiBreakdown.restart > 0 && <em className="tone-restart">重说 {aiBreakdown.restart}</em>}
+                  {aiBreakdown.redundant > 0 && <em className="tone-redundant">啰嗦 {aiBreakdown.redundant}</em>}
+                  {aiBreakdown.offtopic > 0 && <em className="tone-offtopic">铺垫 {aiBreakdown.offtopic}</em>}
+                  {aiBreakdown.filler > 0 && <em className="tone-filler">口头语 {aiBreakdown.filler}</em>}
+                </div>
+              </div>
+              <div className="talk-polish-banner-actions">
+                <button type="button" disabled={pending} onClick={() => setPolishOpen(true)}>重选强度</button>
+                <button type="button" disabled={pending} onClick={() => void clearAiPolish()}>撤销精剪</button>
+              </div>
+            </div>
+          )}
+
+          {project && (
             <div className="talk-editor-toolbar">
               <input
                 aria-label="搜索口播字幕"
-                placeholder="搜索字幕…（支持 | 分词组）"
+                placeholder="搜索文稿…（支持 | 分词组）"
                 value={cueQuery}
                 onChange={event => setCueQuery(event.target.value)}
               />
-              {project.overlays.length > 0 && (
+              <div className="talk-filter-group" role="group" aria-label="文稿筛选">
                 <button
                   type="button"
-                  className={`talk-filter-pill ${captionFilter === 'overlays' ? 'is-active' : ''}`}
-                  onClick={() => setCaptionFilter(mode => mode === 'all' ? 'overlays' : 'all')}
+                  className={`talk-filter-pill ${activeFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setCaptionFilter('all')}
                 >
-                  已补画面 {project.overlays.length}
+                  全部
                 </button>
-              )}
-              <span className={`talk-sync-state ${autoSaving || busy ? 'is-busy' : dirty ? 'is-dirty' : ''}`} role="status">
-                {autoSaving || busy ? <><Loader2 size={11} className="talk-spin"/> 同步中</> : dirty ? '待同步' : <><Check size={11}/> 已同步</>}
-              </span>
+                {removedCueCount > 0 && (
+                  <button
+                    type="button"
+                    className={`talk-filter-pill is-cut-filter ${activeFilter === 'removed' ? 'is-active' : ''}`}
+                    onClick={() => setCaptionFilter(mode => mode === 'removed' ? 'all' : 'removed')}
+                  >
+                    已剪 {removedCueCount}
+                  </button>
+                )}
+                {project.overlays.length > 0 && (
+                  <button
+                    type="button"
+                    className={`talk-filter-pill ${activeFilter === 'overlays' ? 'is-active' : ''}`}
+                    onClick={() => setCaptionFilter(mode => mode === 'overlays' ? 'all' : 'overlays')}
+                  >
+                    画面 {project.overlays.length}
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
 
         <div className="talk-editor-body">
           {!project ? (
-            <p className="talk-hint">完成识别后，可在这里直接改字幕（自动生效）、给重点句补画面，或微调停顿与气口。</p>
-          ) : tab === 'captions' ? (
+            <div className="talk-editor-empty">
+              <Wand2 size={26}/>
+              <h3>像改文档一样精剪口播</h3>
+              <p>导入视频并完成识别后，可在这里一键 <b>AI 精剪</b> 删掉啰嗦与口误，逐句修改字幕、点击剪除或恢复任意句子，并为重点补画面。</p>
+            </div>
+          ) : (
             <>
               <div className="talk-cue-list">
                 {displayedCues.map(cue => {
-                  const fullyRemoved = project.cuts.some(cut => cut.applied && cut.startMs <= cue.startMs && cut.endMs >= cue.endMs);
+                  const cueCut = findCueCut(cue);
+                  const fullyRemoved = Boolean(cueCut);
+                  const cutMeta = cueCut ? cutKindMeta[cueCut.kind] : undefined;
                   const value = drafts[cue.id] ?? cue.text;
                   const modified = value !== cue.originalText;
                   const overlay = overlayByCue.get(cue.id);
                   const rows = value.includes('\n') ? Math.min(4, value.split('\n').length) : value.length > 26 ? 2 : 1;
 
                   return (
-                    <article className={`talk-cue-row ${fullyRemoved ? 'removed' : ''} ${overlay?.enabled ? 'has-overlay' : ''}`} key={cue.id}>
+                    <article
+                      className={`talk-cue-row ${fullyRemoved ? `is-removed tone-${cutMeta?.tone ?? 'manual'}` : ''} ${overlay?.enabled && !fullyRemoved ? 'has-overlay' : ''}`}
+                      key={cue.id}
+                    >
                       <div className="talk-cue-meta">
-                        <button
-                          type="button"
-                          className="talk-cue-play"
-                          disabled={pending}
-                          title="点击试听原句声音"
-                          onClick={() => inspect(cue.startMs, cue.endMs, '原句试听')}
-                        >
-                          <Play size={10} fill="currentColor"/>
-                          <span>{fullyRemoved ? `原片 ${clock(cue.startMs)} · 已剪除` : clock(sourceToTalkTime(project, cue.startMs))}</span>
-                        </button>
+                        <div className="talk-cue-left">
+                          <button
+                            type="button"
+                            className="talk-cue-play"
+                            disabled={pending}
+                            title="点击试听原句声音"
+                            onClick={() => inspect(cue.startMs, cue.endMs, fullyRemoved ? '已剪原句试听' : '原句试听')}
+                          >
+                            <Play size={10} fill="currentColor"/>
+                            <span>{fullyRemoved ? `原片 ${clock(cue.startMs)}` : clock(sourceToTalkTime(project, cue.startMs))}</span>
+                          </button>
+                          {fullyRemoved && cutMeta && (
+                            <span className={`talk-cut-tag tone-${cutMeta.tone}`}>{cutMeta.short}</span>
+                          )}
+                        </div>
 
                         <div className="talk-cue-tools">
-                          {modified && (
+                          {fullyRemoved ? (
                             <button
                               type="button"
-                              className="talk-cue-mini"
+                              className="talk-cue-restore"
                               disabled={pending}
-                              title={`还原识别原文：${cue.originalText}`}
-                              onClick={() => scheduleCueEdit(cue.id, cue.text, cue.originalText)}
+                              title="恢复这一句的音视频"
+                              onClick={() => void update({ cueToggle: { cueId: cue.id, removed: false } }, false)}
                             >
-                              <RotateCcw size={11}/> 还原
-                            </button>
-                          )}
-                          {overlay ? (
-                            <button
-                              type="button"
-                              className={`talk-overlay-chip ${overlay.enabled ? '' : 'is-off'}`}
-                              disabled={pending}
-                              title="编辑或移除这句话的增强画面"
-                              onClick={() => openOverlayModal(cue.id)}
-                            >
-                              <ImagePlus size={11}/> {overlayTypeLabels[overlay.type]}
+                              <Undo2 size={11}/> 恢复
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              className="talk-cue-add-visual"
-                              disabled={pending}
-                              title="为这句话叠加重点卡片、手绘图解或 B-roll"
-                              onClick={() => openOverlayModal(cue.id)}
-                            >
-                              <ImagePlus size={11}/> 补画面
-                            </button>
+                            <>
+                              {modified && (
+                                <button
+                                  type="button"
+                                  className="talk-cue-mini"
+                                  disabled={pending}
+                                  title={`还原识别原文：${cue.originalText}`}
+                                  onClick={() => scheduleCueEdit(cue.id, cue.text, cue.originalText)}
+                                >
+                                  <RotateCcw size={11}/> 还原
+                                </button>
+                              )}
+                              {overlay ? (
+                                <button
+                                  type="button"
+                                  className={`talk-overlay-chip ${overlay.enabled ? '' : 'is-off'}`}
+                                  disabled={pending}
+                                  title="编辑或移除这句话的增强画面"
+                                  onClick={() => openOverlayModal(cue.id)}
+                                >
+                                  <ImagePlus size={11}/> {overlayTypeLabels[overlay.type]}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="talk-cue-add-visual"
+                                  disabled={pending}
+                                  title="为这句话叠加重点卡片、手绘图解或 B-roll"
+                                  onClick={() => openOverlayModal(cue.id)}
+                                >
+                                  <ImagePlus size={11}/> 补画面
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="talk-cue-cut-btn"
+                                disabled={pending}
+                                title="剪除这句话的音视频（可随时恢复）"
+                                onClick={() => void update({ cueToggle: { cueId: cue.id, removed: true } })}
+                              >
+                                <Scissors size={11}/> 剪除
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
 
-                      <textarea
-                        aria-label={`字幕 ${cue.id}`}
-                        className="talk-cue-input"
-                        value={value}
-                        disabled={!!job || !!exportJob}
-                        maxLength={2000}
-                        rows={rows}
-                        placeholder="留空可隐藏本句字幕"
-                        onChange={event => scheduleCueEdit(cue.id, cue.text, event.target.value)}
-                        onBlur={() => { if (Object.keys(draftsRef.current).length > 0) void flushDrafts(); }}
-                      />
+                      {fullyRemoved ? (
+                        <div className="talk-cue-removed-body">
+                          <p className="talk-cue-strikethrough">{value.replace(/\|/gu, '')}</p>
+                          {cueCut?.origin === 'ai' && cueCut.reason && (
+                            <small className="talk-cue-reason">{cueCut.reason}</small>
+                          )}
+                        </div>
+                      ) : (
+                        <textarea
+                          aria-label={`字幕 ${cue.id}`}
+                          className="talk-cue-input"
+                          value={value}
+                          disabled={!!job || !!exportJob || polishBusy}
+                          maxLength={2000}
+                          rows={rows}
+                          placeholder="留空可隐藏本句字幕"
+                          onChange={event => scheduleCueEdit(cue.id, cue.text, event.target.value)}
+                          onBlur={() => { if (Object.keys(draftsRef.current).length > 0) void flushDrafts(); }}
+                        />
+                      )}
                     </article>
                   );
                 })}
               </div>
               {displayedCues.length === 0 && (
-                <p className="talk-hint">{captionFilter === 'overlays' ? '还没有添加过画面增强。' : '没有匹配的字幕。'}</p>
+                <p className="talk-hint talk-empty-filter">
+                  {captionFilter === 'overlays' ? '还没有添加过画面增强。'
+                    : captionFilter === 'removed' ? '目前没有已剪除的句子。'
+                    : '没有匹配的字幕。'}
+                </p>
               )}
               {visibleCues.length > 250 && <p className="talk-hint">当前显示前 250 条，请用顶部搜索框定位其余字幕。</p>}
             </>
-          ) : (
-            <div className="talk-cuts-pane">
-              {project.cuts.length > 0 ? (
-                <div className="talk-cut-list">
-                  {project.cuts.map(cut => (
-                    <article className={`talk-cut ${cut.applied ? 'applied' : ''}`} key={cut.id}>
-                      <div>
-                        <b>{cut.kind === 'pause' ? '长停顿' : cut.kind === 'filler' ? '口头语建议' : cut.kind === 'restart' ? '重复起句建议' : '手动剪辑'}</b>
-                        <span>{cut.applied ? '已剪除' : cut.decided ? '已保留' : '待试听'}</span>
-                      </div>
-                      <small>{(cut.startMs / 1000).toFixed(2)}–{(cut.endMs / 1000).toFixed(2)} 秒 · {seconds(cut.endMs - cut.startMs)}</small>
-                      <p>{cut.reason}</p>
-                      <div className="talk-actions">
-                        <button disabled={pending} onClick={() => inspect(cut.startMs, cut.endMs, cut.reason)}><Play size={12}/> 试听</button>
-                        <button disabled={pending} onClick={() => void update({ cutDecisions: [{ cutId: cut.id, applied: !cut.applied }] })}>
-                          {cut.applied ? '恢复这段' : '剪除这段'}
-                        </button>
-                        {!cut.applied && !cut.decided && (
-                          <button disabled={pending} onClick={() => void update({ cutDecisions: [{ cutId: cut.id, applied: false }] })}>保留这段</button>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <p className="talk-hint">未发现需要自动处理的长停顿或口头语。</p>
-              )}
-
-              <details className="talk-section-box talk-manual-box">
-                <summary>手动按秒数剪除</summary>
-                <div className="talk-manual-inputs">
-                  <label>起点（秒）
-                    <input aria-label="手动剪辑起点" type="number" min="0" step="0.01" value={manualStart} disabled={pending}
-                      onChange={event => setManualStart(event.target.value)}/>
-                  </label>
-                  <label>终点（秒）
-                    <input aria-label="手动剪辑终点" type="number" min="0" step="0.01" value={manualEnd} disabled={pending}
-                      onChange={event => setManualEnd(event.target.value)}/>
-                  </label>
-                </div>
-                <div className="talk-actions">
-                  <button disabled={pending || !manualEnd || Number(manualEnd) <= Number(manualStart)}
-                    onClick={() => inspect(Number(manualStart) * 1000, Number(manualEnd) * 1000, '手动剪辑试听')}>
-                    <Play size={13}/> 试听附近
-                  </button>
-                  <button disabled={pending || !manualEnd || Number(manualEnd) <= Number(manualStart)}
-                    onClick={() => void update({ manualCut: { startMs: Math.round(Number(manualStart) * 1000), endMs: Math.round(Number(manualEnd) * 1000) } })}>
-                    <Scissors size={13}/> 剪除这段
-                  </button>
-                </div>
-              </details>
-            </div>
           )}
         </div>
+
+        {project && (
+          <footer className="talk-editor-footer">
+            <span className="talk-footer-meta">
+              自动停顿 {activePauseCount} 处
+              {undecidedFillerCount > 0 ? ` · ${undecidedFillerCount} 处口头语待定` : ''}
+            </span>
+            <button
+              type="button"
+              className="talk-footer-btn"
+              disabled={pending}
+              onClick={() => setCutsModalOpen(true)}
+            >
+              <SlidersHorizontal size={12}/> 气口与剪辑明细
+            </button>
+          </footer>
+        )}
       </section>
     </main>
 
@@ -913,13 +1227,104 @@ export function TalkingHead({ active, assets, fonts, dialogOpen, openLibrary, op
       </div>
     )}
 
+    {cutsModalOpen && project && (
+      <div className="talk-dialog-backdrop" onMouseDown={event => { if (event.currentTarget === event.target && !busy) setCutsModalOpen(false); }}>
+        <section className="talk-dialog talk-cuts-dialog" role="dialog" aria-modal="true" aria-labelledby="talk-cuts-title">
+          <header>
+            <div>
+              <h2 id="talk-cuts-title">气口与剪辑明细</h2>
+              <p>长停顿已按左侧强度自动处理；如个别切点需要微调，可在这里试听、恢复或按秒精修。</p>
+            </div>
+            <button aria-label="关闭剪辑明细" disabled={busy} onClick={() => setCutsModalOpen(false)}><X size={18}/></button>
+          </header>
+
+          <div className="talk-cuts-filter-bar">
+            <div className="talk-seg" role="group" aria-label="剪辑明细筛选">
+              <button type="button" aria-pressed={cutsFilter === 'all'} onClick={() => setCutsFilter('all')}>
+                全部 ({project.cuts.length})
+              </button>
+              <button type="button" aria-pressed={cutsFilter === 'content'} onClick={() => setCutsFilter('content')}>
+                内容与口头语 ({project.cuts.length - pauseCutList.length})
+              </button>
+              <button type="button" aria-pressed={cutsFilter === 'pause'} onClick={() => setCutsFilter('pause')}>
+                自动停顿 ({pauseCutList.length})
+              </button>
+            </div>
+            {hasAiCuts && (
+              <button type="button" className="talk-ghost-btn" disabled={pending} onClick={() => void clearAiPolish()}>
+                <Undo2 size={12}/> 撤销全部 AI 精剪
+              </button>
+            )}
+          </div>
+
+          <div className="talk-cuts-pane">
+            {modalCuts.length > 0 ? (
+              <div className="talk-cut-list">
+                {modalCuts.map(cut => {
+                  const meta = cutKindMeta[cut.kind];
+                  return (
+                    <article className={`talk-cut ${cut.applied ? 'applied' : ''}`} key={cut.id}>
+                      <div>
+                        <div className="talk-cut-head">
+                          <span className={`talk-cut-tag tone-${meta.tone}`}>{meta.label}</span>
+                          {cut.origin === 'ai' && <em className="talk-ai-pill">AI</em>}
+                        </div>
+                        <span>{cut.applied ? '已剪除' : cut.decided ? '已保留' : '待定'}</span>
+                      </div>
+                      <small>{(cut.startMs / 1000).toFixed(2)}–{(cut.endMs / 1000).toFixed(2)} 秒 · {seconds(cut.endMs - cut.startMs)}</small>
+                      <p>{cut.reason}</p>
+                      <div className="talk-actions">
+                        <button disabled={pending} onClick={() => inspect(cut.startMs, cut.endMs, cut.reason)}><Play size={12}/> 试听</button>
+                        <button disabled={pending} onClick={() => void update({ cutDecisions: [{ cutId: cut.id, applied: !cut.applied }] }, false)}>
+                          {cut.applied ? '恢复这段' : '剪除这段'}
+                        </button>
+                        {!cut.applied && !cut.decided && (
+                          <button disabled={pending} onClick={() => void update({ cutDecisions: [{ cutId: cut.id, applied: false }] }, false)}>保留这段</button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="talk-hint">当前分类下没有剪辑记录。</p>
+            )}
+
+            <details className="talk-section-box talk-manual-box">
+              <summary>手动按秒数剪除（精确微调）</summary>
+              <div className="talk-manual-inputs">
+                <label>起点（秒）
+                  <input aria-label="手动剪辑起点" type="number" min="0" step="0.01" value={manualStart} disabled={pending}
+                    onChange={event => setManualStart(event.target.value)}/>
+                </label>
+                <label>终点（秒）
+                  <input aria-label="手动剪辑终点" type="number" min="0" step="0.01" value={manualEnd} disabled={pending}
+                    onChange={event => setManualEnd(event.target.value)}/>
+                </label>
+              </div>
+              <div className="talk-actions">
+                <button disabled={pending || !manualEnd || Number(manualEnd) <= Number(manualStart)}
+                  onClick={() => inspect(Number(manualStart) * 1000, Number(manualEnd) * 1000, '手动剪辑试听')}>
+                  <Play size={13}/> 试听附近
+                </button>
+                <button disabled={pending || !manualEnd || Number(manualEnd) <= Number(manualStart)}
+                  onClick={() => void update({ manualCut: { startMs: Math.round(Number(manualStart) * 1000), endMs: Math.round(Number(manualEnd) * 1000) } }, false)}>
+                  <Scissors size={13}/> 剪除这段
+                </button>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+    )}
+
     {highlightsOpen && project && result && (
       <div className="talk-dialog-backdrop" onMouseDown={event => { if (event.currentTarget === event.target && !highlightBusy) setHighlightsOpen(false); }}>
         <section className="talk-dialog talk-highlights-dialog" role="dialog" aria-modal="true" aria-labelledby="talk-highlights-title">
           <header>
             <div>
               <h2 id="talk-highlights-title">AI 精彩切片</h2>
-              <p>适合从较长的口播录屏中自动提取多个高光片段并单独导出。</p>
+              <p>基于当前已精剪的口播，按发布目的提取多个 30–90 秒高光短片并单独导出。</p>
             </div>
             <button aria-label="关闭精彩切片" disabled={highlightBusy} onClick={() => setHighlightsOpen(false)}><X size={18}/></button>
           </header>

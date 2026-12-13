@@ -52,14 +52,28 @@ export const TalkCueSchema = z.object({
 }).strict().refine(cue => cue.endMs > cue.startMs && cue.tokens.every(token =>
   token.startMs >= cue.startMs && token.endMs <= cue.endMs), '字幕时间无效');
 export type TalkCue = z.infer<typeof TalkCueSchema>;
+export const TalkCutKindSchema = z.enum(['pause', 'filler', 'restart', 'redundant', 'offtopic', 'manual']);
+export type TalkCutKind = z.infer<typeof TalkCutKindSchema>;
+export const TalkCutOriginSchema = z.enum(['auto', 'ai', 'manual']);
+export type TalkCutOrigin = z.infer<typeof TalkCutOriginSchema>;
 export const TalkCutSchema = z.object({
   id: z.string().min(1).max(160), startMs: ms, endMs: ms,
-  kind: z.enum(['pause', 'filler', 'restart', 'manual']),
+  kind: TalkCutKindSchema,
   reason: z.string().min(1).max(600), applied: z.boolean(),
   // A user choice survives strength changes; only untouched pauses are recalculated.
-  decided: z.boolean().default(false)
+  decided: z.boolean().default(false),
+  origin: TalkCutOriginSchema.optional(),
+  cueId: z.string().min(1).max(160).optional()
 }).strict().refine(cut => cut.endMs > cut.startMs, '剪辑时间无效');
 export type TalkCut = z.infer<typeof TalkCutSchema>;
+export const TalkPolishModeSchema = z.enum(['smooth', 'concise', 'highlight']);
+export type TalkPolishMode = z.infer<typeof TalkPolishModeSchema>;
+export const TalkPolishRequestSchema = z.object({
+  revision: z.number().int().positive(),
+  mode: TalkPolishModeSchema.default('concise'),
+  goal: z.string().trim().max(240).default('')
+}).strict();
+export type TalkPolishRequest = z.infer<typeof TalkPolishRequestSchema>;
 export const TalkOverlaySchema = z.object({
   id: z.string().min(1).max(160), cueId: z.string().min(1).max(160),
   type: z.enum(['callout', 'whiteboard', 'image', 'video']),
@@ -178,6 +192,8 @@ export const TalkUpdateSchema = z.object({
   playbackRate: z.number().min(0.5).max(2.5).optional(),
   edits: z.array(z.object({ cueId: z.string().min(1).max(160), text: z.string().max(2000) }).strict()).max(100000).optional(),
   cutDecisions: z.array(z.object({ cutId: z.string().min(1).max(160), applied: z.boolean() }).strict()).max(100000).optional(),
+  cueToggle: z.object({ cueId: z.string().min(1).max(160), removed: z.boolean() }).strict().optional(),
+  clearAiPolish: z.boolean().optional(),
   manualCut: TalkRangeSchema.optional(), overlays: z.array(TalkOverlaySchema).max(2000).optional()
 }).strict();
 export type TalkUpdate = z.infer<typeof TalkUpdateSchema>;
@@ -204,6 +220,14 @@ export type TalkVoiceAuditionRequest = z.infer<typeof TalkVoiceAuditionSchema>;
 export interface TalkVoiceAudition { original: ArrayBuffer; enhanced: ArrayBuffer }
 export interface TalkPreview { entryUrl: string; sourceUrl: string; durationMs: number; width: number; height: number; warnings?: string[] }
 export interface TalkResult { project: TalkProject; preview: TalkPreview }
+export interface TalkPolishSummary {
+  mode: TalkPolishMode;
+  addedCuts: number;
+  appliedFillers: number;
+  removedMs: number;
+  totalAiCuts: number;
+}
+export interface TalkPolishResult extends TalkResult { summary: TalkPolishSummary }
 export interface TalkProgress { jobId: string; phase: 'importing' | 'recognizing' | 'editing' | 'preparing' | 'complete' | 'cancelled' | 'error';
   progress: number; message: string; result?: TalkResult }
 export interface TalkExportProgress { jobId: string; phase: 'preparing' | 'capturing' | 'encoding' | 'complete' | 'cancelled' | 'error';
@@ -214,6 +238,8 @@ export interface TalkingHeadApi {
   cancel(jobId: string): Promise<void>;
   resume(): Promise<TalkResult | null>;
   update(id: string, input: TalkUpdate): Promise<TalkResult>;
+  polish(id: string, input: z.input<typeof TalkPolishRequestSchema>): Promise<TalkPolishResult>;
+  cancelPolish(id: string): Promise<void>;
   auditionVoice(id: string, input: TalkVoiceAuditionRequest): Promise<TalkVoiceAudition>;
   export(id: string, kind: 'mp4' | 'srt' | 'ass' | 'publish', options?: { revision: number; highlightId?: string; draft?: PublishDraft }): Promise<{ jobId: string } | null>;
   highlights(id: string): Promise<TalkHighlights>;

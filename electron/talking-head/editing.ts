@@ -94,10 +94,121 @@ export function fillerSuggestions(tokens: TalkToken[], durationMs: number): Talk
   });
 }
 
+function findSilenceCutEdge(
+  project: Pick<TalkProject, 'silence' | 'speech'>,
+  targetMs: number,
+  lowMs: number,
+  highMs: number,
+  fallbackMs: number
+): number {
+  if (highMs <= lowMs) return fallbackMs;
+  let best: number | undefined;
+  let bestDist = Infinity;
+  for (const silence of project.silence) {
+    const start = Math.max(lowMs, silence.startMs);
+    const end = Math.min(highMs, silence.endMs);
+    if (end - start < 40) continue;
+    const midpoint = Math.round((start + end) / 2);
+    if (project.speech.some(range => midpoint >= range.startMs && midpoint < range.endMs)) continue;
+    const dist = Math.abs(midpoint - targetMs);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = midpoint;
+    }
+  }
+  return best ?? fallbackMs;
+}
+
+/**
+ * Computes a clean acoustic cut range for a single cue.
+ * - Against a kept neighbor: protects the neighbor's consonant/vowel boundary and snaps to a silence midpoint.
+ * - Against an adjacent removed cue: meets at the exact inter-cue gap midpoint so merged cuts leave zero micro-blips,
+ *   while restoring either cue individually leaves the other cleanly snapped.
+ */
+export function snapCueCutRange(
+  project: Pick<TalkProject, 'source' | 'cues' | 'silence' | 'speech'>,
+  cueIndex: number,
+  adjacentRemovedBefore = false,
+  adjacentRemovedAfter = false
+): TalkRange {
+  const cue = project.cues[cueIndex];
+  const prev = project.cues[cueIndex - 1];
+  const next = project.cues[cueIndex + 1];
+  const durationMs = project.source.durationMs;
+
+  let startMs: number;
+  if (adjacentRemovedBefore && prev) {
+    startMs = prev.endMs < cue.startMs ? Math.round((prev.endMs + cue.startMs) / 2) : cue.startMs;
+  } else if (!prev) {
+    const low = Math.max(0, cue.startMs - 450);
+    startMs = findSilenceCutEdge(project, cue.startMs, low, cue.startMs, Math.max(0, cue.startMs - 40));
+  } else {
+    const gap = cue.startMs - prev.endMs;
+    if (gap <= 20) {
+      startMs = cue.startMs;
+    } else {
+      const safeLow = Math.min(cue.startMs, prev.endMs + Math.min(80, Math.floor(gap * 0.45)));
+      startMs = findSilenceCutEdge(project, cue.startMs, safeLow, cue.startMs, Math.max(safeLow, cue.startMs - 35));
+    }
+  }
+
+  let endMs: number;
+  if (adjacentRemovedAfter && next) {
+    endMs = cue.endMs < next.startMs ? Math.round((cue.endMs + next.startMs) / 2) : cue.endMs;
+  } else if (!next) {
+    const high = Math.min(durationMs, cue.endMs + 450);
+    endMs = findSilenceCutEdge(project, cue.endMs, cue.endMs, high, Math.min(durationMs, cue.endMs + 40));
+  } else {
+    const gap = next.startMs - cue.endMs;
+    if (gap <= 20) {
+      endMs = cue.endMs;
+    } else {
+      const safeHigh = Math.max(cue.endMs, next.startMs - Math.min(80, Math.floor(gap * 0.45)));
+      endMs = findSilenceCutEdge(project, cue.endMs, cue.endMs, safeHigh, Math.min(safeHigh, cue.endMs + 35));
+    }
+  }
+
+  startMs = Math.max(0, Math.min(durationMs - 1, startMs));
+  endMs = Math.max(startMs + 1, Math.min(durationMs, endMs));
+  if (endMs <= startMs) return { startMs: cue.startMs, endMs: cue.endMs };
+  return { startMs, endMs };
+}
+
+export function isCueCut(project: Pick<TalkProject, 'cuts'>, cue: Pick<TalkCue, 'id' | 'startMs' | 'endMs'>): boolean {
+  if (project.cuts.some(cut => cut.applied && cut.cueId === cue.id)) return true;
+  const cueLen = cue.endMs - cue.startMs;
+  if (cueLen <= 0) return false;
+  const applied = mergeTalkRanges(project.cuts.filter(cut => cut.applied && cut.kind !== 'pause'));
+  let covered = 0;
+  for (const range of applied) {
+    const overlap = Math.min(cue.endMs, range.endMs) - Math.max(cue.startMs, range.startMs);
+    if (overlap > 0) covered += overlap;
+  }
+  return covered / cueLen >= 0.85;
+}
+
+export function clearAiPolishCuts(cuts: readonly TalkCut[]): TalkCut[] {
+  const next: TalkCut[] = [];
+  for (const cut of cuts) {
+    if (cut.origin === 'ai') {
+      if (cut.kind === 'filler' && !cut.cueId) {
+        next.push({ ...cut, applied: false, decided: false, origin: 'auto' });
+      }
+      // Drop AI-created cue cuts.
+      continue;
+    }
+    next.push(cut);
+  }
+  return next;
+}
+
 export function updateTalkProject(input: TalkProject, update: TalkUpdate): TalkProject {
   const change = TalkUpdateSchema.parse(update);
   if (change.revision !== input.revision) throw new Error('工程已更新，请重新载入后再修改');
   let project: TalkProject = structuredClone(input);
+  if (change.clearAiPolish) {
+    project.cuts = clearAiPolishCuts(project.cuts);
+  }
   if (change.strength && change.strength !== project.strength) {
     project.strength = change.strength;
     const protectedCuts = project.cuts.filter(cut => cut.kind !== 'pause' || cut.decided);
@@ -121,9 +232,50 @@ export function updateTalkProject(input: TalkProject, update: TalkUpdate): TalkP
     if (!cut) throw new Error('剪辑记录不存在');
     cut.applied = decision.applied; cut.decided = true;
   }
+  if (change.cueToggle) {
+    const cueIndex = project.cues.findIndex(item => item.id === change.cueToggle!.cueId);
+    if (cueIndex < 0) throw new Error('字幕不存在');
+    const cue = project.cues[cueIndex];
+    if (change.cueToggle.removed) {
+      const existing = project.cuts.find(cut => cut.cueId === cue.id);
+      if (existing) {
+        existing.applied = true;
+        existing.decided = true;
+      } else {
+        const prev = project.cues[cueIndex - 1];
+        const next = project.cues[cueIndex + 1];
+        const range = snapCueCutRange(
+          project,
+          cueIndex,
+          prev ? isCueCut(project, prev) : false,
+          next ? isCueCut(project, next) : false
+        );
+        project.cuts.push({
+          ...range,
+          id: randomUUID(),
+          kind: 'manual',
+          origin: 'manual',
+          cueId: cue.id,
+          applied: true,
+          decided: true,
+          reason: '手动剪除本句，可随时恢复'
+        });
+      }
+    } else {
+      const cueLen = Math.max(1, cue.endMs - cue.startMs);
+      for (const cut of project.cuts) {
+        if (!cut.applied || cut.kind === 'pause') continue;
+        const overlap = Math.min(cue.endMs, cut.endMs) - Math.max(cue.startMs, cut.startMs);
+        if (cut.cueId === cue.id || overlap / cueLen >= 0.5) {
+          cut.applied = false;
+          cut.decided = true;
+        }
+      }
+    }
+  }
   if (change.manualCut) {
     if (change.manualCut.endMs > project.source.durationMs) throw new Error('剪辑超出原片时长');
-    project.cuts.push({ ...change.manualCut, id: randomUUID(), kind: 'manual',
+    project.cuts.push({ ...change.manualCut, id: randomUUID(), kind: 'manual', origin: 'manual',
       applied: true, decided: true, reason: '手动删除的音视频片段，可恢复' });
   }
   if (change.overlays) project.overlays = change.overlays;
