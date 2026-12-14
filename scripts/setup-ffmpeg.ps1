@@ -22,7 +22,10 @@ $expectedHashes = @{
 if ($Latest) {
   New-Item -ItemType Directory -Force -Path $temporary, $ResourceDir | Out-Null
   try {
-    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest' -Headers @{ 'User-Agent' = 'VoxWeave-build' }
+    $headers = @{ 'User-Agent' = 'VoxWeave-build' }
+    if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+    elseif ($env:GH_TOKEN) { $headers['Authorization'] = "Bearer $env:GH_TOKEN" }
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest' -Headers $headers
     $latestAsset = $release.assets | Where-Object name -eq 'ffmpeg-n8.1-latest-win64-gpl-8.1.zip' | Select-Object -First 1
     if (-not $latestAsset -or $latestAsset.digest -notmatch '^sha256:([a-f0-9]{64})$') { throw 'Official FFmpeg asset or SHA-256 digest is missing.' }
     $archiveHash = $Matches[1]

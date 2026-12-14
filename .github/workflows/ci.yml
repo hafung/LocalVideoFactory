@@ -77,6 +77,8 @@ jobs:
           path: .windows-engine-build/bundle
       - name: Verify native engine and prepare bundled runtimes
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           ./scripts/import-qwen-engine.ps1 -SourceDir .windows-engine-build/bundle
           ./scripts/setup-ffmpeg.ps1 -Latest
