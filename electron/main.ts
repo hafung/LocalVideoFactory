@@ -72,7 +72,7 @@ import { OpenverseClient, assertMusicUrl, musicLicense } from './library/openver
 import { analyzeSource } from './composition/source-edits.js';
 import { resolveSceneModelPaths } from './composition/scene-model.js';
 import { analyzeSourceContent, matchSourceContent, SOURCE_CONTENT_VERSION, type SourceContentPlan } from './composition/source-content.js';
-import { createSenseVoiceSession } from './alignment/sensevoice-process.js';
+import { createSenseVoiceSession, type SenseVoiceProcessResult } from './alignment/sensevoice-process.js';
 import { registerTalkingHead } from './talking-head/ipc.js';
 import { VideoFontStore } from './fonts.js';
 import { VideoFontIdSchema } from '../shared/fonts.js';
@@ -1280,6 +1280,16 @@ if (cliMode) {
           warnings: [...(plan.warnings ?? []), warning].slice(0, 30) });
         await editPlans.save(plan);
       } finally { scenePlanner.dispose(); sourceVisionModel?.dispose(); }
+      const narrationAsrSession = createSenseVoiceSession(path.join(modelRoot(), 'models', 'sensevoice-small'));
+      const transcripts = new Map<string, SenseVoiceProcessResult>();
+      const transcribe = async (file: string, signal?: AbortSignal) => {
+        signal?.throwIfAborted();
+        const known = transcripts.get(file);
+        if (known) return known;
+        const result = await narrationAsrSession.transcribe(file, signal, false);
+        transcripts.set(file, result);
+        return result;
+      };
       let narrationSynthesizer: import('./composition/narration.js').NarrationSynthesizer;
       let engineVersion: string;
       let modelVersion: string;
@@ -1298,26 +1308,24 @@ if (cliMode) {
       } else {
         const model = await describeTtsModel(modelDir);
         const voiceFingerprint = voiceProfile?.path ? createHash('sha256').update(await readFile(voiceProfile.path)).digest('hex') : 'preset';
-        narrationSynthesizer = new QwenNarrationSynthesizer(engine, voiceProfile?.path ? new Map([[voiceProfile.id, voiceProfile.path]]) : undefined);
+        narrationSynthesizer = new QwenNarrationSynthesizer(engine, voiceProfile?.path ? new Map([[voiceProfile.id, voiceProfile.path]]) : undefined, transcribe);
         engineVersion = 'qwen3-tts-c-v0.2.1';
         modelVersion = `${model.identity}:${voiceFingerprint}`;
       }
-      const narration = await new NarrationService({
-        cacheDir: path.join(app.getPath('userData'), 'cache', 'narration'),
-        synthesizer: narrationSynthesizer, probe: mediaProbe,
-        voice: {
-          language: request.language ?? 'Chinese', temperature: request.temperature ?? 0.5,
-          topK: 50, topP: 1, precision: request.precision ?? 'int8',
-          engineVersion, modelVersion
-        }
-      }).generate(plan, path.join(projectDir, 'artifacts'), controller.signal, progress =>
-        emit('narrating', 0.05 + progress.progress * 0.55, progress.message));
-      emit('aligning', 0.63, '正在按最终旁白对齐字幕和分镜…');
-      const narrationAsrSession = createSenseVoiceSession(path.join(modelRoot(), 'models', 'sensevoice-small'));
       let alignedNarration;
       try {
-        alignedNarration = await alignNarration(narration, plan.scenes,
-          (file, signal) => narrationAsrSession.transcribe(file, signal, false), controller.signal,
+        const narration = await new NarrationService({
+          cacheDir: path.join(app.getPath('userData'), 'cache', 'narration'),
+          synthesizer: narrationSynthesizer, probe: mediaProbe,
+          voice: {
+            language: request.language ?? 'Chinese', temperature: request.temperature ?? 0.5,
+            topK: 50, topP: 1, precision: request.precision ?? 'int8',
+            engineVersion, modelVersion
+          }
+        }).generate(plan, path.join(projectDir, 'artifacts'), controller.signal, progress =>
+          emit('narrating', 0.05 + progress.progress * 0.55, progress.message));
+        emit('aligning', 0.63, '正在按最终旁白对齐字幕和分镜…');
+        alignedNarration = await alignNarration(narration, plan.scenes, transcribe, controller.signal,
           message => emit('aligning', 0.69, `该段字幕使用语音区间估时：${message}`), plan.template.captionHighlight);
       } finally { narrationAsrSession.close(); }
       emit('resolving', 0.74, '正在按真实旁白时长解析分镜…');

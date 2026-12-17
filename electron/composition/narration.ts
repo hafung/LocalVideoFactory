@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { CaptionCue, EditPlan } from '../../shared/edit-plan.js';
 import { composeSpeechWav } from '../../shared/wav.js';
 import { DEFAULT_NARRATION_SEED, PROSODY_VERSION } from '../../shared/prosody.js';
+import type { SpeechContinuation } from './continuation.js';
 import type { MediaProbe } from '../media/probe.js';
 
 export interface NarrationVoiceOptions {
@@ -28,10 +29,16 @@ export interface SegmentSynthesisInput extends NarrationVoiceOptions {
   text: string;
   voiceId: string;
   outputPath: string;
+  continuation?: SpeechContinuation;
   signal?: AbortSignal;
 }
 
+type NarrationChunk = NonNullable<EditPlan['narration']['chunks']>[number] & { spokenText?: string };
+export type NarrationChunks = NarrationChunk[];
+
 export interface NarrationSynthesizer {
+  groupChunks?(plan: EditPlan, voice: NarrationVoiceOptions): NarrationChunks | undefined;
+  continuation?(previous: NarrationChunk & { file: string }, signal?: AbortSignal): Promise<SpeechContinuation | undefined>;
   synthesize(input: SegmentSynthesisInput): Promise<void>;
 }
 
@@ -58,9 +65,11 @@ async function exists(file: string): Promise<boolean> {
   try { await access(file); return true; } catch { return false; }
 }
 
-export function narrationCacheKey(text: string, voiceId: string, options: NarrationVoiceOptions): string {
+export function narrationCacheKey(text: string, voiceId: string, options: NarrationVoiceOptions, continuation?: SpeechContinuation): string {
   const normalizedText = text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
-  return createHash('sha256').update(JSON.stringify({ normalizedText, voiceId, ...options, prosodyVersion: PROSODY_VERSION })).digest('hex');
+  const hash = createHash('sha256').update(JSON.stringify({ normalizedText, voiceId, ...options, prosodyVersion: PROSODY_VERSION }));
+  if (continuation) hash.update('continuation-v1').update(JSON.stringify(continuation.text)).update(continuation.audio);
+  return hash.digest('hex');
 }
 
 export class NarrationService {
@@ -79,16 +88,22 @@ export class NarrationService {
     await mkdir(narrationDir, { recursive: true });
     onProgress({ phase: 'preparing', progress: 0.02, message: '正在准备分段旁白…' });
 
-    const chunks = plan.narration.chunks ?? plan.scenes.map(scene => ({
+    const groups = this.options.synthesizer.groupChunks?.(plan, this.options.voice);
+    const chunks: NarrationChunks = groups ?? plan.narration.chunks ?? plan.scenes.map(scene => ({
       id: scene.id, text: scene.script, sceneIds: [scene.id], pauseBeforeMs: 0, pauseAfterMs: 0
     }));
     // Every independent engine process must use the same sampling seed. Include
     // that resolved seed in the cache key as well as the synthesis request.
     const voice = { ...this.options.voice, seed: this.options.voice.seed ?? DEFAULT_NARRATION_SEED };
-    const generated: Array<{ id: string; text: string; file: string; sceneIds: string[]; pauseBeforeMs: number; pauseAfterMs: number }> = [];
+    const generated: Array<NarrationChunk & { file: string }> = [];
     for (const [index, chunk] of chunks.entries()) {
       if (signal?.aborted) throw abortError();
-      const key = narrationCacheKey(chunk.text, plan.narration.voiceId, voice);
+      const previous = generated.at(-1);
+      const continuation = groups && previous
+        ? await this.options.synthesizer.continuation?.(previous, signal) : undefined;
+      signal?.throwIfAborted();
+      const text = chunk.spokenText ?? chunk.text;
+      const key = narrationCacheKey(text, plan.narration.voiceId, voice, continuation);
       const cached = path.join(this.options.cacheDir, `${key}.wav`);
       const validCached = async () => {
         const info = await stat(cached).catch(() => undefined);
@@ -102,9 +117,9 @@ export class NarrationService {
         try {
           await this.options.synthesizer.synthesize({
             ...voice,
-            text: chunk.text,
+            text,
             voiceId: plan.narration.voiceId,
-            outputPath: pending,
+            outputPath: pending, continuation,
             signal
           });
           if (signal?.aborted) throw abortError();

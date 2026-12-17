@@ -264,6 +264,21 @@ export function segmentCaptionText(text: string, dictionary: string[] = []): Cap
   return parts;
 }
 
+// Punctuation inside model identifiers, signed readings and numeric
+// expressions is part of the caption, even in plain (non-highlighted) mode.
+export function plainCaptionWords(text: string): string[] {
+  const technical = /\b[A-Za-z]+-[A-Za-z0-9]+\b|[-+−]?\d+(?:\.\d+)?(?:[\/+][-+−]?\d+(?:\.\d+)?)+(?:[A-Za-z]+)?/gu;
+  const words: string[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(technical)) {
+    if (cursor < match.index!) words.push(...segmentChinese(text.slice(cursor, match.index)));
+    words.push(match[0]);
+    cursor = match.index! + match[0].length;
+  }
+  if (cursor < text.length) words.push(...segmentChinese(text.slice(cursor)));
+  return words;
+}
+
 export function segmentChinese(text: string): string[] {
   return getRuntime().cut(text).filter(token => token.trim() && !punctuation.test(token));
 }

@@ -6,6 +6,7 @@ import {
   getSegmenterBackendStatus,
   loadProjectDictionary,
   segmentCaptionText,
+  plainCaptionWords,
   segmentChinese,
   tokenizeSearchText
 } from './segmenter.js';
@@ -22,6 +23,11 @@ describe('Chinese segmenter', () => {
     expect(words).toContain('产品');
     expect(words).not.toContain('，');
     expect(words).not.toContain('。');
+  });
+
+  it('retains meaningful symbols in product captions', () => {
+    expect(plainCaptionWords('型号ABC-V，数值-0.1/0.3Mpa；16+16。').join(''))
+      .toBe('型号ABC-V数值-0.1/0.3Mpa16+16');
   });
 
   it('supports project-specific dictionaries', () => {

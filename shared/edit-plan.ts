@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { estimateDuration } from './markup.js';
-import { planSpeech } from './prosody.js';
+import { planSpeech, stripWordListMarkers } from './prosody.js';
 import { AssetGroupModeSchema, MediaSourcePolicySchema } from './library.js';
 import { CaptionPositionSchema, CaptionSizeSchema, KnowledgeSlideSchema, resolvePackagingTemplate } from './templates.js';
 import { VideoFontIdSchema } from './fonts.js';
@@ -302,7 +302,7 @@ function orientationFor(aspectRatio: NonNullable<CreateDraftEditPlanInput['aspec
 
 export function createDraftEditPlan(input: CreateDraftEditPlanInput): EditPlan {
   const script = input.script.trim();
-  const speech = planSpeech(script);
+  const speech = planSpeech(stripWordListMarkers(script));
   const chunks = speech.flatMap(chunk => chunk.sentences);
   if (chunks.length === 0) throw new Error('请输入有效文案');
 

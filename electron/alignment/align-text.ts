@@ -1,5 +1,5 @@
 import type { AcousticToken, CaptionCue, CaptionHighlight } from '../../shared/edit-plan.js';
-import { segmentChinese } from '../composition/segmenter.js';
+import { plainCaptionWords } from '../composition/segmenter.js';
 import { buildPhraseCaptionCues, timedCaptionWords } from '../composition/phrase-captions.js';
 
 export interface RecognizedToken {
@@ -115,7 +115,7 @@ export function alignedCaptionCues(
   const aligned = alignTextTokens(originalText, recognizedTokens, startMs, endMs);
   if (!aligned.length) return [];
   if (highlight) return buildPhraseCaptionCues(id, originalText, timedCaptionWords(originalText, aligned), highlight);
-  const words = segmentChinese(originalText).filter(word => !ignored.test(word));
+  const words = plainCaptionWords(originalText).filter(word => !ignored.test(word));
   const cues: CaptionCue[] = [];
   let characterCursor = 0;
   let cueTokens: AcousticToken[] = [];

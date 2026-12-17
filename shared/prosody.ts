@@ -10,6 +10,12 @@ export interface SpeechChunk {
   pauseAfterMs: number;
 }
 
+// Word can paste Wingdings bullets as private-use characters. Only
+// remove known list prefixes, leaving the original project input intact.
+export function stripWordListMarkers(text: string): string {
+  return text.replace(/^[ \t]*[\uF06C\uF0D8][ \t]*/gmu, '');
+}
+
 const sentenceSegmenter = new Intl.Segmenter('zh', { granularity: 'sentence' });
 const maxCharacters = 160;
 

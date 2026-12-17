@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 interface PcmWav { sampleRate: number; channels: number; bitsPerSample: number; data: Buffer }
 
-function decodeWav(buffer: Buffer): PcmWav {
+export function decodeWav(buffer: Buffer): PcmWav {
   if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WAVE') {
     throw new Error('只支持标准 RIFF/WAVE 音频');
   }
@@ -30,7 +30,7 @@ function decodeWav(buffer: Buffer): PcmWav {
   return { ...format, data };
 }
 
-function encodeWav(wav: PcmWav): Buffer {
+export function encodeWav(wav: PcmWav): Buffer {
   const byteRate = wav.sampleRate * wav.channels * wav.bitsPerSample / 8;
   const blockAlign = wav.channels * wav.bitsPerSample / 8;
   const output = Buffer.allocUnsafe(44 + wav.data.length);

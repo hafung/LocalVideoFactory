@@ -1,5 +1,5 @@
 import type { CaptionCue, CaptionHighlight } from '../../shared/edit-plan.js';
-import { segmentChinese, segmentCaptionText } from './segmenter.js';
+import { plainCaptionWords, segmentCaptionText } from './segmenter.js';
 import { buildPhraseCaptionCues } from './phrase-captions.js';
 
 const punctuation = /^[\p{P}\p{S}\s]+$/u;
@@ -65,7 +65,7 @@ export function estimateCaptionCues(
         startMs: boundaries[index], endMs: boundaries[index + 1], source: 'estimated' as const })), highlight));
       continue;
     }
-    const words = segmentChinese(segment.text).filter(token => !punctuation.test(token));
+    const words = plainCaptionWords(segment.text).filter(token => !punctuation.test(token));
     if (!words.length) continue;
     const startMs = segment.speechStartMs ?? segment.startMs;
     const endMs = segment.speechEndMs ?? segment.endMs;
