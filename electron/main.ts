@@ -639,16 +639,27 @@ if (cliMode) {
   process.argv.splice(process.argv.indexOf('--cli'), 1);
   void app.whenReady().then(async () => {
     initializeModelDownloader();
-    const helpOnly = process.argv.some(value => ['--help', '-h', '--version', '-V'].includes(value));
-    if (modelDownloader && !helpOnly) {
+    const cliArgs = process.argv.slice(2);
+    const subcommand = cliArgs.find(arg => !arg.startsWith('-'));
+    const helpOnly = cliArgs.some(value => ['--help', '-h', '--version', '-V'].includes(value));
+    const skipsLocalTts = cliArgs.includes('--audio') || cliArgs.includes('--external-tts-url')
+      || cliArgs.some(arg => arg.startsWith('--audio=') || arg.startsWith('--external-tts-url='));
+    const needsLocalModels = !helpOnly && !skipsLocalTts
+      && (!subcommand || subcommand === 'tts' || subcommand === 'narrate' || subcommand === 'batch');
+    if (modelDownloader && needsLocalModels) {
       await modelDownloader.start();
       requireModelsReady();
-      if (process.argv.some(value => value === '--ref-audio' || value.startsWith('--ref-audio='))) await prepareOptionalModel('clone');
+      if (cliArgs.some(value => value === '--ref-audio' || value.startsWith('--ref-audio='))) await prepareOptionalModel('clone');
     }
+    process.env.VOXWEAVE_RESOURCE_ROOT ??= resourceRoot();
+    process.env.VOXWEAVE_MODEL_ROOT ??= modelRoot();
+    process.env.VOXWEAVE_USER_DATA ??= app.getPath('userData');
     process.env.VOXWEAVE_ENGINE ??= path.join(resourceRoot(), 'engine', 'qwen_tts.exe');
     process.env.VOXWEAVE_MODEL ??= path.join(modelRoot(), 'models', DEFAULT_TTS_MODEL);
     process.env.VOXWEAVE_FFMPEG ??= path.join(resourceRoot(), 'ffmpeg', 'ffmpeg.exe');
     process.env.VOXWEAVE_FFPROBE ??= path.join(resourceRoot(), 'ffmpeg', 'ffprobe.exe');
+    process.env.VOXWEAVE_CHROME ??= path.join(resourceRoot(), 'browser', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+    process.env.VOXWEAVE_SENSEVOICE ??= path.join(modelRoot(), 'models', 'sensevoice-small');
     await import('../cli/voxweave.js');
   }).catch(error => { console.error(error); app.exit(1); });
 } else app.whenReady().then(async () => {

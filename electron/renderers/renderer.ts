@@ -10,6 +10,9 @@ export interface RenderRequest {
   jobId: string;
   composition: PreparedComposition;
   outputPath: string;
+  fps?: number;
+  quality?: 'draft' | 'standard' | 'high';
+  expectAudio?: boolean;
 }
 
 export interface RenderProgress {

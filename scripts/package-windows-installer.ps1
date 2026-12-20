@@ -66,7 +66,10 @@ try {
   if (-not $engineInfo.sharedSpeechTokenizer) { throw 'Qwen engine must support the shared speech tokenizer.' }
   & $node (Join-Path $PSScriptRoot 'verify-offline-resources.mjs') --root $resourceRoot --runtime-only --write-manifest
   if ($LASTEXITCODE -ne 0) { throw 'Installer runtime verification failed.' }
-  $package.build.extraResources = @(@{ from = $resourceRoot; to = '.'; filter = @('**/*') })
+  $package.build.extraResources = @(
+    @{ from = $resourceRoot; to = '.'; filter = @('**/*') },
+    @{ from = (Join-Path $project 'skills'); to = 'skills'; filter = @('**/*') }
+  )
   $package.build.directories.output = $output
   $package.build | Add-Member -NotePropertyName afterPack -NotePropertyValue (Join-Path $PSScriptRoot 'after-pack-windows.mjs') -Force
   if ($env:LOCALAPPDATA) {

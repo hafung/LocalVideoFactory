@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 import { access, copyFile, link, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { EditPlan, Scene } from '../../shared/edit-plan.js';
+import type { CustomHtmlScene, EditPlan, Scene } from '../../shared/edit-plan.js';
+import type { DeclarativeTemplatePack } from '../../shared/cli-contract.js';
 import { captionStates } from '../../shared/caption-highlights.js';
 import {
   deriveCornerBadge,
@@ -32,6 +33,197 @@ async function loadPatchedRuntime(runtimeSource: string): Promise<string> {
 
 export type AssetPathResolver = (assetId: string) => Promise<string> | string;
 export type FontResolver = (fontId?: string) => ResolvedVideoFont;
+
+export interface CompileTemplateOptions {
+  baseDir?: string;
+  templatePack?: DeclarativeTemplatePack;
+}
+
+export async function prepareRuntimeFiles(workspace: string): Promise<void> {
+  await mkdir(workspace, { recursive: true });
+  const runtimeSource = require.resolve('@hyperframes/core/runtime');
+  const gsapSource = require.resolve('gsap/dist/gsap.min.js');
+  await Promise.all([
+    loadPatchedRuntime(runtimeSource).then(runtime => writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), runtime)),
+    materializeAsset(gsapSource, path.join(workspace, 'gsap.min.js'))
+  ]);
+}
+
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(/<\//gu, '<\\/');
+}
+
+function safeAssetKey(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40) || 'asset';
+}
+
+function extractDocumentParts(rawHtml: string): { html: string; css: string; script: string } {
+  const isFullDoc = /<!doctype|<html\b|<body\b/iu.test(rawHtml);
+  if (!isFullDoc) return { html: rawHtml, css: '', script: '' };
+  const styles: string[] = [];
+  const scripts: string[] = [];
+  const withoutStyles = rawHtml.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/giu, (_, body: string) => {
+    if (body.trim()) styles.push(body.trim());
+    return '';
+  });
+  const bodyMatch = withoutStyles.match(/<body\b[^>]*>([\s\S]*?)<\/body>/iu);
+  const bodyContent = (bodyMatch ? bodyMatch[1] : withoutStyles).replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu, (_, attrs: string, body: string) => {
+    if (!/\bsrc\s*=/iu.test(attrs) && body.trim()) scripts.push(body.trim());
+    return '';
+  });
+  return { html: bodyContent.trim(), css: styles.join('\n'), script: scripts.join('\n') };
+}
+
+function applyTemplatePack(
+  base: PackagingTemplateDefinition,
+  pack?: DeclarativeTemplatePack
+): PackagingTemplateDefinition {
+  if (!pack) return base;
+  return {
+    ...base,
+    name: pack.name || base.name,
+    accent: pack.accent ?? base.accent,
+    surface: pack.surface ?? base.surface,
+    defaultCaptionStyle: pack.captionStyle ?? base.defaultCaptionStyle,
+    chrome: {
+      hookBanner: pack.chrome?.hookBanner ?? base.chrome.hookBanner,
+      cornerBadge: pack.chrome?.cornerBadge ?? base.chrome.cornerBadge,
+      progressBar: pack.chrome?.progressBar ?? base.chrome.progressBar,
+      progressPosition: pack.chrome?.progressPosition ?? base.chrome.progressPosition
+    }
+  };
+}
+
+interface CompiledCustomScene {
+  index: number;
+  sceneId: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  markup: string;
+  css: string;
+  script?: string;
+  hideCaptions: boolean;
+  hideChrome: boolean;
+  sceneData: {
+    id: string;
+    index: number;
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    script: string;
+    keywords: string[];
+    width: number;
+    height: number;
+    cues: Array<{
+      id: string;
+      text: string;
+      startSec: number;
+      endSec: number;
+      localStartSec: number;
+      localEndSec: number;
+      words: Array<{
+        text: string;
+        startSec: number;
+        endSec: number;
+        localStartSec: number;
+        localEndSec: number;
+      }>;
+    }>;
+  };
+}
+
+async function resolveCustomHtmlScene(
+  scene: Scene,
+  index: number,
+  plan: EditPlan,
+  workspace: string,
+  baseDir: string,
+  rate: number
+): Promise<CompiledCustomScene> {
+  const custom: CustomHtmlScene | undefined = scene.visual.customHtml;
+  if (!custom) throw new Error(`自定义分镜 ${scene.id} 缺少 customHtml 配置`);
+  let rawHtml = custom.html ?? '';
+  if (!rawHtml && custom.htmlFile) {
+    const filePath = path.isAbsolute(custom.htmlFile) ? custom.htmlFile : path.resolve(baseDir, custom.htmlFile);
+    rawHtml = await readFile(filePath, 'utf8');
+  }
+  const extracted = extractDocumentParts(rawHtml);
+  let html = extracted.html;
+  let css = [extracted.css, custom.css ?? ''].filter(Boolean).join('\n');
+  let script = [extracted.script, custom.script ?? ''].filter(Boolean).join('\n').trim() || undefined;
+
+  if (custom.assets) {
+    const replacements = new Map<string, string>();
+    const tasks: Promise<unknown>[] = [];
+    for (const [key, rawAssetPath] of Object.entries(custom.assets)) {
+      const resolved = path.isAbsolute(rawAssetPath) ? rawAssetPath : path.resolve(baseDir, rawAssetPath);
+      const relative = `assets/custom-${index}-${safeAssetKey(key)}${safeExtension(resolved)}`;
+      tasks.push(materializeAsset(resolved, path.join(workspace, relative)));
+      replacements.set(`{{asset:${key}}}`, `./${relative}`);
+    }
+    await Promise.all(tasks);
+    for (const [token, relPath] of replacements) {
+      html = html.split(token).join(relPath);
+      css = css.split(token).join(relPath);
+      if (script) script = script.split(token).join(relPath);
+    }
+  }
+
+  const startSec = Number(seconds(scene.startMs / rate));
+  const durationSec = Number(seconds((scene.endMs - scene.startMs) / rate));
+  const endSec = Number(seconds(scene.endMs / rate));
+  const sceneCues = plan.captions
+    .filter(cue => cue.endMs > scene.startMs && cue.startMs < scene.endMs)
+    .map(cue => {
+      const cueStart = Number(seconds(cue.startMs / rate));
+      const cueEnd = Number(seconds(cue.endMs / rate));
+      return {
+        id: cue.id,
+        text: cue.text,
+        startSec: cueStart,
+        endSec: cueEnd,
+        localStartSec: Math.max(0, Number((cueStart - startSec).toFixed(3))),
+        localEndSec: Math.max(0, Number((cueEnd - startSec).toFixed(3))),
+        words: cue.tokens.map(token => {
+          const wStart = Number(seconds(token.startMs / rate));
+          const wEnd = Number(seconds(token.endMs / rate));
+          return {
+            text: token.text,
+            startSec: wStart,
+            endSec: wEnd,
+            localStartSec: Math.max(0, Number((wStart - startSec).toFixed(3))),
+            localEndSec: Math.max(0, Number((wEnd - startSec).toFixed(3)))
+          };
+        })
+      };
+    });
+
+  return {
+    index,
+    sceneId: scene.id,
+    startSec,
+    endSec,
+    durationSec,
+    markup: `<section id="custom-scene-${index}" class="custom-scene" data-scene-id="${escapeHtml(scene.id)}" data-animate-start="${seconds(scene.startMs / rate)}" data-animate-duration="${seconds((scene.endMs - scene.startMs) / rate)}">${html}</section>`,
+    css,
+    script,
+    hideCaptions: Boolean(custom.hideCaptions),
+    hideChrome: Boolean(custom.hideChrome),
+    sceneData: {
+      id: scene.id,
+      index,
+      startSec,
+      endSec,
+      durationSec,
+      script: scene.script,
+      keywords: scene.visual.intent.keywords,
+      width: plan.canvas.width,
+      height: plan.canvas.height,
+      cues: sceneCues
+    }
+  };
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, character => ({
@@ -273,8 +465,9 @@ function compositionCss(
     #stage.tpl-cinema-minimal .shade{background:radial-gradient(circle at 50% 45%,transparent 48%,rgba(0,0,0,.58) 100%),linear-gradient(180deg,rgba(0,0,0,.28) 0%,transparent 24%,transparent 68%,rgba(0,0,0,.72) 100%)}
     #stage.tpl-knowledge-slides .shade{background:linear-gradient(180deg,transparent 65%,rgba(6,10,16,.58) 100%)}
     #stage.tpl-paper-whiteboard .shade{background:linear-gradient(180deg,transparent 72%,rgba(246,241,232,.78) 100%)}
-    .kinetic,.caption{position:absolute;inset:0;visibility:hidden;opacity:0}
-    #kinetic-layer{z-index:2}#chrome-layer{z-index:3;pointer-events:none}#caption-layer{z-index:4;pointer-events:none}
+    .kinetic,.caption,.custom-scene{position:absolute;inset:0;visibility:hidden;opacity:0}
+    #kinetic-layer{z-index:2}#custom-layer{z-index:2;position:absolute;inset:0}#chrome-layer{z-index:3;pointer-events:none}#caption-layer{z-index:4;pointer-events:none}
+    .custom-scene{overflow:hidden}
     .kinetic{display:grid;place-items:center;padding:${portrait ? 96 : 68}px;background:radial-gradient(circle at 76% 22%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 34%),linear-gradient(150deg,#151923,${escapeHtml(surface)})}
     .kinetic-grid{position:absolute;inset:0;opacity:.16;background-image:linear-gradient(rgba(255,255,255,.08) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.08) 1px,transparent 1px);background-size:64px 64px}
     .kinetic-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:${portrait ? 28 : 22}px;max-width:min(86%,1240px);text-align:center}
@@ -405,12 +598,26 @@ export async function compileFixedTemplate(
     if (assetId === 'source-video' && plan.input.sourceVideoPath) return plan.input.sourceVideoPath;
     throw new Error(`无法解析素材 ${assetId}`);
   },
-  resolveFont: FontResolver = defaultResolvedVideoFont
+  resolveFont: FontResolver = defaultResolvedVideoFont,
+  options: CompileTemplateOptions = {}
 ): Promise<PreparedComposition> {
   assertResolvedPlan(plan);
-  const template = resolvePackagingTemplate(plan.template.id, plan.template.captionStyle);
-  const font = resolveFont(plan.template.fontId);
-  const rate = plan.output.playbackRate;
+  const pack = options.templatePack;
+  const baseTemplate = resolvePackagingTemplate(pack?.baseTemplate ?? plan.template.id, pack?.captionStyle ?? plan.template.captionStyle);
+  const template = applyTemplatePack(baseTemplate, pack);
+  const effectivePlan: EditPlan = pack ? {
+    ...plan,
+    template: {
+      ...plan.template,
+      captionStyle: pack.captionStyle ?? plan.template.captionStyle,
+      captionPosition: pack.captionPosition ?? plan.template.captionPosition,
+      captionSize: pack.captionSize ?? plan.template.captionSize,
+      fontId: pack.fontId ?? plan.template.fontId
+    }
+  } : plan;
+  const font = resolveFont(effectivePlan.template.fontId);
+  const rate = effectivePlan.output.playbackRate;
+  const baseDir = options.baseDir ?? process.cwd();
   const assetsDir = path.join(workspace, 'assets');
   await mkdir(assetsDir, { recursive: true });
 
@@ -422,12 +629,15 @@ export async function compileFixedTemplate(
     fontCopyTasks.push(materializeAsset(font.fontFilePath, path.join(workspace, fontAssetRel)));
   }
 
-  const runtimeSource = require.resolve('@hyperframes/core/runtime');
-  const gsapSource = require.resolve('gsap/dist/gsap.min.js');
+  let packCss = pack?.css ?? '';
+  if (pack?.cssFile) {
+    const cssPath = path.isAbsolute(pack.cssFile) ? pack.cssFile : path.resolve(baseDir, pack.cssFile);
+    packCss = [await readFile(cssPath, 'utf8'), packCss].filter(Boolean).join('\n');
+  }
+
   const baseTasks: Promise<unknown>[] = [
-    loadPatchedRuntime(runtimeSource).then(runtime => writeFile(path.join(workspace, 'hyperframe.runtime.iife.js'), runtime)),
-    materializeAsset(gsapSource, path.join(workspace, 'gsap.min.js')),
-    materializeAsset(plan.narration.audioPath, path.join(assetsDir, `narration${safeExtension(plan.narration.audioPath)}`)),
+    prepareRuntimeFiles(workspace),
+    materializeAsset(effectivePlan.narration.audioPath!, path.join(assetsDir, `narration${safeExtension(effectivePlan.narration.audioPath!)}`)),
     ...fontCopyTasks
   ];
 
@@ -435,17 +645,22 @@ export async function compileFixedTemplate(
   const visualMaterializeTasks: Promise<unknown>[] = [];
   const visuals: string[] = [];
   const kinetics: string[] = [];
-  for (let index = 0; index < plan.scenes.length; index++) {
-    const scene = plan.scenes[index];
+  const customScenes: CompiledCustomScene[] = [];
+  for (let index = 0; index < effectivePlan.scenes.length; index++) {
+    const scene = effectivePlan.scenes[index];
     const duration = scene.endMs - scene.startMs;
+    if (scene.visual.type === 'custom-html') {
+      customScenes.push(await resolveCustomHtmlScene(scene, index, effectivePlan, workspace, baseDir, rate));
+      continue;
+    }
     if (scene.visual.type === 'kinetic-text') {
-      kinetics.push(kineticMarkup(scene, scene.startMs / rate, duration / rate, index, plan.scenes.length, plan, template));
+      kinetics.push(kineticMarkup(scene, scene.startMs / rate, duration / rate, index, effectivePlan.scenes.length, effectivePlan, template));
       continue;
     }
     let last = index;
-    while (last + 1 < plan.scenes.length) {
-      const previous = plan.scenes[last];
-      const next = plan.scenes[last + 1];
+    while (last + 1 < effectivePlan.scenes.length) {
+      const previous = effectivePlan.scenes[last];
+      const next = effectivePlan.scenes[last + 1];
       if (next.startMs !== previous.endMs || next.visual.type !== scene.visual.type ||
         next.visual.assetId !== scene.visual.assetId || next.visual.fit !== scene.visual.fit ||
         next.visual.motion !== scene.visual.motion) break;
@@ -466,24 +681,46 @@ export async function compileFixedTemplate(
     const mediaStart = scene.visual.sourceInMs ? ` data-media-start="${seconds(scene.visual.sourceInMs)}"` : '';
     const mediaAttributes = tag === 'video' ? ` muted playsinline data-playback-rate="${rate}"` : '';
     const motionAttr = scene.visual.motion && scene.visual.motion !== 'none' ? ` data-motion="${escapeHtml(scene.visual.motion)}"` : '';
-    visuals.push(`<${tag} id="visual-${index}" class="clip visual ${scene.visual.fit}" src="./${escapeHtml(relative)}" preload="auto" data-start="${seconds(scene.startMs / rate)}" data-duration="${seconds((plan.scenes[last].endMs - scene.startMs) / rate)}"${mediaStart}${motionAttr} data-track-index="1"${mediaAttributes}></${tag}>`);
+    visuals.push(`<${tag} id="visual-${index}" class="clip visual ${scene.visual.fit}" src="./${escapeHtml(relative)}" preload="auto" data-start="${seconds(scene.startMs / rate)}" data-duration="${seconds((effectivePlan.scenes[last].endMs - scene.startMs) / rate)}"${mediaStart}${motionAttr} data-track-index="1"${mediaAttributes}></${tag}>`);
     index = last;
   }
   await Promise.all([...baseTasks, ...visualMaterializeTasks]);
 
-  const durationSeconds = seconds(plan.narration.durationMs / rate);
-  const narrationName = `narration${safeExtension(plan.narration.audioPath)}`;
-  const chrome = chromeMarkup(plan, template, durationSeconds);
+  const durationSeconds = seconds(effectivePlan.narration.durationMs! / rate);
+  const narrationName = `narration${safeExtension(effectivePlan.narration.audioPath!)}`;
+  const chrome = chromeMarkup(effectivePlan, template, durationSeconds);
+  const customCss = [packCss, ...customScenes.map(item => item.css)].filter(Boolean).join('\n');
+  const customLayerMarkup = customScenes.length
+    ? `\n<div id="custom-layer" data-composition-id="voxweave-custom" data-start="0" data-track-index="2">${customScenes.map(item => item.markup).join('\n')}</div>`
+    : '';
+  const mergeWindows = (items: Array<{ start: number; end: number }>) => {
+    const sorted = [...items].sort((a, b) => a.start - b.start);
+    const merged: Array<{ start: number; end: number }> = [];
+    for (const item of sorted) {
+      const prev = merged.at(-1);
+      if (prev && item.start <= prev.end + 0.002) prev.end = Math.max(prev.end, item.end);
+      else merged.push({ ...item });
+    }
+    return merged;
+  };
+  const hideCaptionWindows = mergeWindows(customScenes.filter(item => item.hideCaptions).map(item => ({ start: item.startSec, end: item.endSec })));
+  const hideChromeWindows = mergeWindows(customScenes.filter(item => item.hideChrome).map(item => ({ start: item.startSec, end: item.endSec })));
+  const customScriptBlocks = customScenes.length
+    ? `window.__voxweaveScenes=${safeJsonForScript(Object.fromEntries(customScenes.map(item => [item.sceneId, item.sceneData])))};
+function customScenesTimeline(duration){const tl=gsap.timeline({paused:true});const builders={${customScenes.map(item => `${JSON.stringify(item.sceneId)}:function(tl,root,scene,gsap){${item.script ? item.script.replace(/<\/script/giu, '<\\/script') : ''}}`).join(',')}};for(const el of document.querySelectorAll("#custom-layer>.custom-scene")){const id=el.dataset.sceneId;const start=Number(el.dataset.animateStart)||0;const length=Number(el.dataset.animateDuration)||0;const scene=window.__voxweaveScenes[id];tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);const sub=gsap.timeline();const fn=builders[id];if(fn&&scene){fn(sub,el,scene,gsap)}const reveals=el.querySelectorAll("[data-reveal]");for(const item of reveals){const order=Number(item.dataset.reveal)||0;const offset=Math.min(length*0.35,order*0.09);const dur=Math.max(0.16,Math.min(0.42,length*0.32));sub.fromTo(item,{autoAlpha:0,y:20},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},offset)}for(const path of el.querySelectorAll(".slide-draw")){sub.fromTo(path,{strokeDasharray:1,strokeDashoffset:1},{strokeDashoffset:0,duration:Math.min(0.75,length*0.5),ease:"power2.out",immediateRender:false},0.12)}sub.set({},{},length);tl.add(sub,start);tl.set(el,{autoAlpha:0},start+length)}const hc=${safeJsonForScript(hideCaptionWindows)};if(hc.length){tl.set("#caption-layer",{autoAlpha:1},0);for(const w of hc){tl.set("#caption-layer",{autoAlpha:0},w.start);if(w.end<duration)tl.set("#caption-layer",{autoAlpha:1},w.end)}}const hr=${safeJsonForScript(hideChromeWindows)};if(hr.length){tl.set("#chrome-layer",{autoAlpha:1},0);for(const w of hr){tl.set("#chrome-layer",{autoAlpha:0},w.start);if(w.end<duration)tl.set("#chrome-layer",{autoAlpha:1},w.end)}}tl.set({},{},duration);return tl}
+window.__timelines["voxweave-custom"]=customScenesTimeline(${durationSeconds});`
+    : '';
+
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:">
-<style>${compositionCss(plan, template, font, fontAssetRel)}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
-<body><main id="stage" class="tpl-${escapeHtml(template.id)}" data-template="${escapeHtml(template.id)}" data-composition-id="voxweave-root" data-start="0" data-duration="${durationSeconds}" data-width="${plan.canvas.width}" data-height="${plan.canvas.height}">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+<style>${compositionCss(effectivePlan, template, font, fontAssetRel)}${customCss ? `\n${customCss}` : ''}</style><script src="./gsap.min.js"></script><script>window.__timelines=window.__timelines||{};</script></head>
+<body><main id="stage" class="tpl-${escapeHtml(template.id)}" data-template="${escapeHtml(template.id)}" data-composition-id="voxweave-root" data-start="0" data-duration="${durationSeconds}" data-width="${effectivePlan.canvas.width}" data-height="${effectivePlan.canvas.height}">
 ${visuals.join('\n')}
-<div id="kinetic-layer" data-composition-id="voxweave-kinetics" data-start="0" data-track-index="2">${kinetics.join('\n')}</div>
+<div id="kinetic-layer" data-composition-id="voxweave-kinetics" data-start="0" data-track-index="2">${kinetics.join('\n')}</div>${customLayerMarkup}
 <div class="shade"></div>
 <div id="chrome-layer" data-composition-id="voxweave-chrome" data-start="0" data-track-index="3">${chrome}</div>
-<div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions">${cueMarkup(plan)}</div>
+<div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions">${cueMarkup(effectivePlan)}</div>
 <audio id="narration" class="clip" src="./assets/${narrationName}" preload="auto" data-start="0" data-duration="${durationSeconds}" data-track-index="5"></audio>
 </main><script>
 function timedLayer(selector,duration){const tl=gsap.timeline({paused:true});for(const el of document.querySelectorAll(selector)){const start=Number(el.dataset.animateStart);const length=Number(el.dataset.animateDuration);tl.set(el,{autoAlpha:0},0);tl.fromTo(el,{autoAlpha:1},{autoAlpha:1,duration:length,immediateRender:false,ease:"none"},start);const reveals=el.querySelectorAll("[data-reveal]");for(const item of reveals){const order=Number(item.dataset.reveal)||0;const offset=Math.min(length*0.35,order*0.09);const dur=Math.max(0.16,Math.min(0.42,length*0.32));tl.fromTo(item,{autoAlpha:0,y:20},{autoAlpha:1,y:0,duration:dur,ease:"power2.out",immediateRender:false},start+offset)}const stepItems=el.querySelectorAll("[data-step-reveal]");if(stepItems.length){const span=Math.max(0.2,length*0.58);const stepGap=stepItems.length>1?Math.min(0.48,span/stepItems.length):0;const dur=Math.max(0.18,Math.min(0.4,length*0.28));stepItems.forEach((item,idx)=>{const at=start+0.12+idx*stepGap;tl.fromTo(item,{autoAlpha:0,y:22,scale:.98},{autoAlpha:1,y:0,scale:1,duration:dur,ease:"power2.out",immediateRender:false},Math.min(start+Math.max(0,length-dur),at))})}for(const bar of el.querySelectorAll("[data-grow-x]")){tl.fromTo(bar,{scaleX:0},{scaleX:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const bar of el.querySelectorAll("[data-grow-y]")){tl.fromTo(bar,{scaleY:0},{scaleY:1,duration:Math.min(0.5,length*0.35),ease:"power2.out",immediateRender:false},start+0.08)}for(const path of el.querySelectorAll(".slide-draw")){tl.fromTo(path,{strokeDasharray:1,strokeDashoffset:1},{strokeDashoffset:0,duration:Math.min(0.75,length*0.5),ease:"power2.out",immediateRender:false},start+0.14)}tl.set(el,{autoAlpha:0},start+length)}tl.set({}, {}, duration);return tl}
@@ -492,14 +729,14 @@ function rootTimeline(duration){const tl=gsap.timeline({paused:true});for(const 
 window.__timelines["voxweave-kinetics"]=timedLayer("#kinetic-layer>[data-animate-start]",${durationSeconds});
 window.__timelines["voxweave-chrome"]=chromeTimeline(${durationSeconds});
 window.__timelines["voxweave-captions"]=timedLayer("#caption-layer>[data-animate-start]",${durationSeconds});
-window.__timelines["voxweave-root"]=rootTimeline(${durationSeconds});</script>
-<script src="./hyperframe.runtime.iife.js"></script><script>window.addEventListener("load",function(){if(window.parent===window)return;var d=Number("${durationSeconds}")||0;if(d<=0)return;setTimeout(function(){window.parent.postMessage({source:"hf-preview",type:"ready"},"*");window.parent.postMessage({source:"hf-preview",type:"timeline",durationSeconds:d,durationInFrames:Math.max(1,Math.ceil(d*30)),compositionWidth:${plan.canvas.width},compositionHeight:${plan.canvas.height}},"*");},20);});</script></body></html>`;
+window.__timelines["voxweave-root"]=rootTimeline(${durationSeconds});${customScriptBlocks ? `\n${customScriptBlocks}` : ''}</script>
+<script src="./hyperframe.runtime.iife.js"></script><script>window.addEventListener("load",function(){if(window.parent===window)return;var d=Number("${durationSeconds}")||0;if(d<=0)return;setTimeout(function(){window.parent.postMessage({source:"hf-preview",type:"ready"},"*");window.parent.postMessage({source:"hf-preview",type:"timeline",durationSeconds:d,durationInFrames:Math.max(1,Math.ceil(d*30)),compositionWidth:${effectivePlan.canvas.width},compositionHeight:${effectivePlan.canvas.height}},"*");},20);});</script></body></html>`;
   const entryPath = path.join(workspace, 'index.html');
   await writeFile(entryPath, html, 'utf8');
   await writeFile(path.join(workspace, 'composition.json'), `${JSON.stringify({
-    planId: plan.id, revision: plan.revision, template: { ...plan.template, resolvedId: template.id }, durationMs: Math.round(plan.narration.durationMs / rate)
+    planId: effectivePlan.id, revision: effectivePlan.revision, template: { ...effectivePlan.template, resolvedId: template.id, ...(pack ? { packId: pack.id } : {}) }, durationMs: Math.round(effectivePlan.narration.durationMs! / rate)
   }, null, 2)}\n`, 'utf8');
-  return { entryUrl: entryPath, workspace, durationMs: Math.round(plan.narration.durationMs / rate) };
+  return { entryUrl: entryPath, workspace, durationMs: Math.round(effectivePlan.narration.durationMs! / rate) };
 }
 
 export { escapeHtml };

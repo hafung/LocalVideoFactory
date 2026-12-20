@@ -120,9 +120,17 @@ export class HyperframesPreviewRenderer implements VideoRenderer {
     const controller = new AbortController();
     this.jobs.set(request.jobId, controller);
     try {
+      const workerArgs = [
+        fileURLToPath(new URL('./export-worker.js', import.meta.url)),
+        request.composition.workspace,
+        temporary,
+        chromePath,
+        String(request.fps ?? 30),
+        request.quality ?? 'standard'
+      ];
       await new Promise<void>((resolve, reject) => {
         const worker = spawn(process.execPath,
-          [fileURLToPath(new URL('./export-worker.js', import.meta.url)), request.composition.workspace, temporary, chromePath], {
+          workerArgs, {
             windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
             env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', HYPERFRAMES_FFMPEG_PATH: ffmpegPath, HYPERFRAMES_FFPROBE_PATH: ffprobePath }
           });
@@ -158,8 +166,9 @@ export class HyperframesPreviewRenderer implements VideoRenderer {
         });
       });
       controller.signal.throwIfAborted();
+      const expectAudio = request.expectAudio !== false;
       const metadata = await new FfprobeMediaProbe(ffprobePath).probe(temporary);
-      if (metadata.videoCodec !== 'h264' || metadata.audioCodec !== 'aac' || !metadata.durationMs ||
+      if (metadata.videoCodec !== 'h264' || (expectAudio && metadata.audioCodec !== 'aac') || !metadata.durationMs ||
         Math.abs(metadata.durationMs - request.composition.durationMs) > 250) throw new Error('导出文件音视频轨或时长校验失败');
       await rename(temporary, request.outputPath);
       onProgress({ jobId: request.jobId, phase: 'complete', progress: 1, message: 'MP4 已导出' });

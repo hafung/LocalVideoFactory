@@ -6,14 +6,14 @@
 
 ### Make short videos from a script or edit a talking-head recording.
 
-**6 Packaging Templates · Knowledge Slides & Whiteboard · Talking-Head PiP · Folder Asset Groups · Local Voice Cloning · Open Music**
+**6 Packaging Templates · Knowledge Slides & Whiteboard · Talking-Head PiP · Agent-First CLI / Code-to-Video · Bundled AI Skill · Local Voice Cloning**
 
 Two local workflows in one desktop app, with a shared media library, saved presets, and CPU-friendly rendering.
 
 [简体中文](README.md) · [English](README.en.md) · [Download for Windows](https://github.com/hafung/LocalVideoFactory/releases/latest) · [Run from source](docs/building.md) · [Issues](https://github.com/hafung/LocalVideoFactory/issues)
 
 [![CI](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml)
-[![Source](https://img.shields.io/badge/source-v0.6.2-d9ff69?labelColor=17181d)](package.json)
+[![Source](https://img.shields.io/badge/source-v0.7.0-d9ff69?labelColor=17181d)](package.json)
 [![Windows](https://img.shields.io/badge/desktop-Windows_x64-0078D4)](docs/building.md)
 [![Local AI](https://img.shields.io/badge/inference-local_CPU-6d5efc)](#a-local-ai-production-stack)
 [![License](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
@@ -71,6 +71,7 @@ Word or phrase highlights + narration / original audio / BGM mix
 | ⏱️ **Audio-driven timing** | Real narration duration determines scene and caption timing via SenseVoice word alignment, with visible estimated-timing fallback when alignment is unavailable. |
 | ✨ **Dynamic captions & 3-bus audio** | Word/phrase highlights, `|` manual grouping, SRT/ASS exports, Openverse CC0/CC BY music search, and automatic background ducking across narration, source audio, and BGM. |
 | 🗂️ **Scene cards & project history** | Thumbnail storyboard cards for swapping visuals, editing slides, and picking camera motion (auto/zoom/pan/static); plus a history drawer, new blank project, and one-click cache cleanup. |
+| 🤖 **Agent-First CLI & Code-to-Video** | Full `voxweave` CLI (`narrate`, `scaffold`, `inject`, `validate`, `snapshot`, `render`, `batch`, `skill`) + bundled `frameskiff-video` Agent Skill. Emits word-level `timeline.json` and visual storyboard `contact-sheet.png` for self-review, supporting both full custom HTML/SVG/GSAP compositions and Hybrid custom hero scenes inside standard `EditPlan` videos. |
 | 📦 **Deliverable exports** | H.264/AAC MP4, narration/mixed MP3, SRT, ASS, covers, and post copy; output speed applies consistently to video, audio, and captions. |
 
 Local models and optional external APIs can be configured on demand in Creative Settings. See [model setup](docs/building.md#本地模型与运行时).
@@ -125,6 +126,32 @@ Current desktop distribution and launch scripts target **Windows x64**. All pack
 
 Visuals come from source footage, local media libraries (with automatic folder grouping), online stock, and 6 motion packaging templates. Library items support rule-based and manual tags out of the box, plus optional 2×2 collage VLM tagging cached permanently by SHA-256 hash.
 
+## Agent-First CLI & Code-to-Video (Built for AI Harnesses)
+
+Beyond the desktop studio, FrameSkiff ships an **Agent-First CLI (`voxweave`) and bundled [Agent Skill](skills/frameskiff-video/SKILL.md)** designed for Claude Code, Codex, Cursor, Antigravity, and other coding agents. FrameSkiff handles deterministic local narration, SenseVoice millisecond word alignment, BGM ducking, headless visual snapshots, and H.264/AAC MP4 export—while your AI agent directs bespoke HTML/CSS/SVG/GSAP visuals:
+
+```bash
+# 1. Install the bundled Code-to-Video Skill into your AI harness
+pnpm cli skill --install .claude/skills/frameskiff-video
+
+# 2. Lock the audio master clock + word-level timeline.json (local TTS, external TTS, or --audio)
+pnpm cli narrate --script-file ./script.txt --voice vivian --aspect 9:16 -o ./work/job --json
+
+# 3a. Pure Code-to-Video: scaffold an editable HTML/CSS/SVG/GSAP studio with VOXWEAVE.atWord() sync
+pnpm cli scaffold --timeline ./work/job/timeline.json --preset editorial-motion -o ./work/studio --json
+
+# 3b. Hybrid Mode: inject custom HTML/GSAP hero scenes into edit-plan.json + match local clips folder
+pnpm cli inject ./work/job/edit-plan.json --scene scene-001 --html ./hero.html --js ./hero.js --media-dir ./clips --json
+
+# 4. Visual self-review loop: capture PNG keyframes + labeled contact-sheet.png with overflow audits
+pnpm cli snapshot ./work/studio --scale 0.5 --json
+
+# 5. Export 1080p MP4 (with optional BGM ducking, publish bundle, or batch.json multi-variant runs)
+pnpm cli render ./work/studio -o ./work/final.mp4 --bgm ./bgm.mp3 --publish-platform douyin --json
+```
+
+Windows installer users can invoke the exact same commands via `FrameSkiff.exe --cli` or `resources\cli\voxweave.cmd`. See [SKILL.md](skills/frameskiff-video/SKILL.md) and the [build & CLI guide](docs/building.md).
+
 ## Develop and build
 
 ```bash
@@ -142,7 +169,7 @@ Run the current application from Windows PowerShell after preparing its resource
 .\scripts\run-local-windows.ps1
 ```
 
-See the [build and run guide](docs/building.md) for model setup, Windows/WSL development, installers, portable builds, and the narration CLI.
+See the [build and run guide](docs/building.md) for model setup, Windows/WSL development, installers, portable builds, and the full Code-to-Video & batch CLI.
 
 [Product specification](docs/product-spec.zh-CN.md) · [Development notes](docs/development.zh-CN.md) · [SenseVoice CLI](tools/sensevoice-cli/README.md) · [Dependency licenses](LICENSES.md)
 

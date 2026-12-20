@@ -46,7 +46,7 @@ try {
   [IO.File]::WriteAllText((Join-Path $shimDir 'pnpm.cmd'), $shim, [Text.Encoding]::ASCII)
   $env:PATH = "$shimDir;$(Split-Path -Parent $NodePath);$previousPath"
   # Keep Windows dependencies separate from the WSL node_modules. Reuse them on subsequent runs.
-  foreach ($item in @('src', 'electron', 'shared', 'cli', 'scripts', 'build')) {
+  foreach ($item in @('src', 'electron', 'shared', 'cli', 'scripts', 'build', 'skills')) {
     $destination = Join-Path $stageRoot $item
     if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $sourceRoot $item) -Destination $stageRoot -Recurse -Force

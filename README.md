@@ -6,14 +6,14 @@
 
 ### 从文案成片，到真人口播精剪。
 
-**6 套成片包装模板 · 动态图文与白板 · 口播画中画精剪 · 实拍素材成组 · 自然配音 · 开放配乐**
+**6 套成片包装模板 · 动态图文与白板 · 口播画中画精剪 · Agent-First CLI / Code-to-Video · 内置 AI Skill · 自然配音**
 
 把零散的创作工具，串成你电脑里的一条短视频生产线。
 
 [简体中文](README.md) · [English](README.en.md) · [下载 Windows 版](https://github.com/hafung/LocalVideoFactory/releases/latest) · [源码运行](docs/building.md) · [反馈建议](https://github.com/hafung/LocalVideoFactory/issues)
 
 [![CI](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/hafung/LocalVideoFactory/actions/workflows/ci.yml)
-[![Source](https://img.shields.io/badge/source-v0.6.2-d9ff69?labelColor=17181d)](package.json)
+[![Source](https://img.shields.io/badge/source-v0.7.0-d9ff69?labelColor=17181d)](package.json)
 [![Windows](https://img.shields.io/badge/desktop-Windows_x64-0078D4)](docs/building.md)
 [![Local AI](https://img.shields.io/badge/inference-local_CPU-6d5efc)](#本地-ai-创作栈)
 [![License](https://img.shields.io/badge/code-MIT-blue)](LICENSE)
@@ -71,6 +71,7 @@ AI 理解文案，规划分镜、素材检索词与动态图文卡片
 | ⏱️ **声音驱动时间轴** | 用真实旁白时长编排字幕与画面；SenseVoice 字词级对齐，对齐不可用时自动显示估时回退 | 手动对齐口播、字幕和剪点 |
 | ✨ **动态字幕与三路混音** | 按词/短语高亮、`|` 手动分组、ASS/SRT 导出；Openverse 免费 CC0/CC BY 配乐 + 旁白/原声/BGM 独立音量与自动压低 | 逐字打轴、找无版权配乐、调人声压低 |
 | 🗂️ **卡片式精修与历史工程** | 缩略图分镜卡片支持换画面、改图文、选运镜（自动/轻推/慢拉/平移/静止）；内置历史工程抽屉、新建空白工程与一键清理缓存 | 在多轨时间线上做繁琐替换或手动清缓存 |
+| 🤖 **Agent-First CLI & Code-to-Video** | 完整 `voxweave` CLI（`narrate` / `scaffold` / `inject` / `validate` / `snapshot` / `render` / `batch` / `skill`）+ 内置 `frameskiff-video` Agent Skill；输出词级毫秒时间轴 `timeline.json` 与分镜接触表 `contact-sheet.png`，支持纯自由 HTML/SVG/GSAP 大片与混合模式局部注入自定义高光分镜 | 让 Claude Code / Codex / Cursor 等 AI Harness 直接产出音画精准同步、可看图自检的酷炫动效视频 |
 | 📦 **多格式交付** | H.264/AAC MP4、旁白/混合音轨 MP3、SRT/ASS、封面与发布文案，画面与字幕同步变速 | 多次转码和分别维护字幕版本 |
 
 智能分镜、本地视觉理解与外部 API 均可在「创作设置」按需配置。[模型说明](docs/building.md#本地模型与运行时)
@@ -125,6 +126,32 @@ AI 理解文案，规划分镜、素材检索词与动态图文卡片
 
 画面来自原片、本地素材库（支持文件夹自动成组）、在线素材与 6 套动态视觉模板。本地素材默认支持规则标签与人工编辑，启用本地或外部 VLM 后可对视频/图片执行四宫格 AI 识图并基于 SHA-256 指纹永久缓存结果。
 
+## Agent-First CLI 与 Code-to-Video（AI Harness 直接驱动）
+
+除了桌面工作台，帧舟还内置了一套面向外部 AI Harness（Claude Code、Codex、Cursor、Antigravity 等）的 **Code-to-Video 创意闭环 CLI（`voxweave`）与开箱即用 [Agent Skill](skills/frameskiff-video/SKILL.md)**。帧舟负责确定性的重活（免费本地配音、SenseVoice 毫秒级词轨、BGM 人声闪避、无头截帧与稳定 MP4 导出），把视觉创意与动效上限完整交给外部强 LLM：
+
+```bash
+# 1. 一键安装内置 Agent Skill（支持 Claude Code / Codex / Cursor 等）
+pnpm cli skill --install .claude/skills/frameskiff-video
+
+# 2. 锁定主时钟：本地配音（或 --audio 对齐已有录音）→ 输出 narration.wav + 词级毫秒 timeline.json + edit-plan.json
+pnpm cli narrate --script-file ./script.txt --voice vivian --aspect 9:16 -o ./work/job --json
+
+# 3a. 全自由 Code-to-Video：初始化 HTML/CSS/SVG/GSAP 创意工作区（内置 VOXWEAVE.atWord 精准踩点）
+pnpm cli scaffold --timeline ./work/job/timeline.json --preset editorial-motion -o ./work/studio --json
+
+# 3b. 混合模式：保留实拍素材与自动字幕，局部注入自定义 HTML/GSAP 高光分镜 + 声明式模板包
+pnpm cli inject ./work/job/edit-plan.json --scene scene-001 --html ./hero.html --js ./hero.js --media-dir ./clips --json
+
+# 4. 视觉自检闭环：按分镜自动截高清 PNG + 拼出带时间戳与溢出告警的接触表 contact-sheet.png，AI 看图迭代画质
+pnpm cli snapshot ./work/studio --scale 0.5 --json
+
+# 5. 一键导出 1080p MP4（支持 BGM 闪避混音、发布包与 batch.json 批量生产）
+pnpm cli render ./work/studio -o ./work/final.mp4 --bgm ./bgm.mp3 --publish-platform douyin --json
+```
+
+Windows 安装包用户可直接通过 `FrameSkiff.exe --cli` 或 `resources\cli\voxweave.cmd` 调用同一套命令，详见 [构建与 CLI 说明](docs/building.md#cli-code-to-video-创意闭环与-agent-skill) 与 [SKILL.md](skills/frameskiff-video/SKILL.md)。
+
 ## 开发与构建
 
 ```bash
@@ -142,7 +169,7 @@ pnpm build
 .\scripts\run-local-windows.ps1
 ```
 
-模型准备、Windows/WSL 开发、便携包、安装包和 CLI 示例见[构建与运行指南](docs/building.md)。CLI 支持脚本化配音与多格式音频输出。
+模型准备、Windows/WSL 开发、便携包、安装包和完整 CLI 示例见[构建与运行指南](docs/building.md)。CLI 支持脚本化配音、Code-to-Video 创意闭环、混合自定义分镜与批量生产。
 
 [产品方案](docs/product-spec.zh-CN.md) · [开发文档](docs/development.zh-CN.md) · [SenseVoice CLI](tools/sensevoice-cli/README.md) · [依赖与许可证](LICENSES.md)
 

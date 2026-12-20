@@ -137,19 +137,43 @@ UI 开发与单元测试可在 Linux/WSL 进行；当前仓库尚未提供完整
 - **保留原声：** 添加原片并生成预览后，在“更多设置 → 音轨”勾选“保留原视频声音”。默认关闭。原声按选中的片段编排，结束后不循环。
 - **应用设置：** 选定 BGM 或调整音量后点击“生成视频”。只修改音轨时会复用旁白和分镜；再导出 MP4。
 
-## CLI 配音
+## CLI、Code-to-Video 创意闭环与 Agent Skill
 
-CLI 保留 `voxweave` 命令名，支持脚本化配音。源码开发可指定引擎、模型和 FFmpeg：
+CLI 保留 `voxweave` 命令名（兼容旧版 `--text`/`--output` 单条配音用法），同时提供面向外部 AI Harness（Claude Code、Codex、Cursor、Antigravity 等）与脚本自动化的完整子命令体系：
 
 ```powershell
-$env:VOXWEAVE_ENGINE='C:\path\to\qwen_tts.exe'
-$env:VOXWEAVE_MODEL='D:\models\qwen3-tts-1.7b-customvoice'
-$env:VOXWEAVE_FFMPEG='C:\path\to\ffmpeg.exe'
-pnpm cli --text '一段文案，自动成为一条片。' --output .\hello.mp3 --format mp3 --language Chinese
-pnpm cli --help
+# 1. 环境与能力自检（支持 --json 机器可读输出）
+pnpm cli doctor --json
+
+# 2. 锁定主时钟：生成本地配音 + 毫秒级词轨 timeline.json + edit-plan.json + SRT/ASS
+#    （也支持 --audio voice.wav 直接对齐已有录音，或 --external-tts-url 接入外部 TTS）
+pnpm cli narrate --script-file .\script.txt --voice vivian --aspect 9:16 -o .\work\job --json
+
+# 3a. 纯自由 Code-to-Video 模式：初始化可自由编写 HTML/CSS/SVG/GSAP 的创意工作区
+pnpm cli scaffold --timeline .\work\job\timeline.json --preset editorial-motion -o .\work\studio --json
+
+# 3b. 混合模式：在 edit-plan.json 中局部注入自定义 HTML/CSS/GSAP 高光分镜，并匹配本地素材目录
+pnpm cli inject .\work\job\edit-plan.json --scene scene-001 --html .\hero.html --js .\hero.js --hide-captions --media-dir .\clips --json
+
+# 4. 校验与视觉自检（输出关键帧 PNG 与带时间戳的分镜接触表 contact-sheet.png）
+pnpm cli validate .\work\studio --runtime --json
+pnpm cli snapshot .\work\studio --scale 0.5 --json
+
+# 5. 导出标准 MP4（支持 BGM 人声闪避混音与一键发布包）
+pnpm cli render .\work\studio -o .\work\final.mp4 --bgm .\bgm.mp3 --publish-platform douyin --json
+
+# 6. 批量生产（按 batch.json 一次产出多条不同切入点成片）
+pnpm cli batch .\batch.json -o .\work\batch-out --json
+
+# 7. 安装内置的 Code-to-Video Agent Skill（SKILL.md + 动效范式与协议参考）
+pnpm cli skill --install .claude/skills/frameskiff-video
 ```
 
-安装包中的应用可通过 `--cli` 进入同一入口，也可用安装目录下的 `resources\cli\voxweave.cmd`。音频输出支持 WAV、FLAC、MP3、Ogg/Opus 和 M4A/AAC；CLI 暂以配音为主。
+安装包中的应用可通过 `FrameSkiff.exe --cli <子命令>` 或安装目录下的 `resources\cli\voxweave.cmd` 直接调用同一入口（`doctor`、`scaffold`、`inject`、`validate`、`snapshot`、`render`、`skill` 等命令不会触发额外的本地 TTS 模型下载）。旧版单条配音命令仍完全兼容：
+
+```powershell
+pnpm cli --text '一段文案，自动成为一条片。' --output .\hello.mp3 --format mp3 --language Chinese
+```
 
 ## 验证与打包
 

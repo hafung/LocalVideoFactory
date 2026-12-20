@@ -82,19 +82,32 @@ export const CaptionCueSchema = z.object({
   }
 });
 
+export const CustomHtmlSceneSchema = z.object({
+  html: z.string().min(1).max(200_000).optional(),
+  htmlFile: nonEmptyPath.optional(),
+  css: z.string().max(100_000).optional(),
+  script: z.string().max(100_000).optional(),
+  hideCaptions: z.boolean().optional(),
+  hideChrome: z.boolean().optional(),
+  assets: z.record(z.string().min(1), nonEmptyPath).optional()
+}).strict().refine(value => Boolean(value.html || value.htmlFile), {
+  message: '自定义 HTML 分镜必须提供 html 或 htmlFile'
+});
+export type CustomHtmlScene = z.infer<typeof CustomHtmlSceneSchema>;
+
 export const VisualIntentSchema = z.object({
   keywords: z.array(z.string().trim().min(1)).max(12),
   searchQuery: z.string().trim().min(1).max(150).optional(),
   planningSource: z.enum(['rule', 'llm']).optional(),
   mood: z.array(z.string().trim().min(1)).max(6).default([]),
-  preferredTypes: z.array(z.enum(['source', 'video', 'image', 'kinetic-text'])).min(1),
+  preferredTypes: z.array(z.enum(['source', 'video', 'image', 'kinetic-text', 'custom-html'])).min(1),
   avoidAssetIds: z.array(z.string()).default([]),
   minDurationMs: z.number().int().positive(),
   orientation: z.enum(['portrait', 'landscape', 'square'])
 }).strict();
 
 export const VisualSelectionSchema = z.object({
-  type: z.enum(['source', 'video', 'image', 'kinetic-text']),
+  type: z.enum(['source', 'video', 'image', 'kinetic-text', 'custom-html']),
   assetId: z.string().min(1).optional(),
   sourceInMs: milliseconds.optional(),
   sourceOutMs: milliseconds.optional(),
@@ -105,10 +118,14 @@ export const VisualSelectionSchema = z.object({
   fit: z.enum(['cover', 'contain']).default('cover'),
   motion: z.enum(['none', 'slow-zoom-in', 'slow-zoom-out', 'pan-left', 'pan-right']).default('none'),
   slide: KnowledgeSlideSchema.optional(),
+  customHtml: CustomHtmlSceneSchema.optional(),
   intent: VisualIntentSchema
 }).strict().superRefine((visual, context) => {
   if (visual.sourceInMs !== undefined && visual.sourceOutMs !== undefined && visual.sourceOutMs <= visual.sourceInMs) {
     context.addIssue({ code: 'custom', message: '素材出点必须晚于入点', path: ['sourceOutMs'] });
+  }
+  if (visual.type === 'custom-html' && !visual.customHtml) {
+    context.addIssue({ code: 'custom', message: '自定义 HTML 分镜必须提供 customHtml 配置', path: ['customHtml'] });
   }
 });
 
@@ -225,7 +242,7 @@ export const EditPlanSchema = z.object({
     if (plan.narration.state !== 'ready' || !plan.narration.audioPath || !plan.narration.durationMs) {
       context.addIssue({ code: 'custom', message: 'resolved 及后续状态必须包含已生成旁白和真实时长', path: ['narration'] });
     }
-    if (plan.scenes.some(scene => scene.visual.type !== 'kinetic-text' && !scene.visual.assetId)) {
+    if (plan.scenes.some(scene => scene.visual.type !== 'kinetic-text' && scene.visual.type !== 'custom-html' && !scene.visual.assetId)) {
       context.addIssue({ code: 'custom', message: 'resolved 及后续状态的媒体分镜必须解析到素材', path: ['scenes'] });
     }
     if (plan.narration.durationMs) {

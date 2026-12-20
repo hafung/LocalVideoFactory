@@ -4,9 +4,11 @@ import { createRenderJob, executeRenderJob, DEFAULT_CONFIG } from '@hyperframes/
 const controller = new AbortController();
 process.on('message', (message: { cancel?: boolean }) => { if (message.cancel) controller.abort(); });
 process.on('disconnect', () => controller.abort());
-const [workspace, output, chromePath] = process.argv.slice(2);
+const [workspace, output, chromePath, fpsArg, qualityArg] = process.argv.slice(2);
+const fps = fpsArg ? Math.max(12, Math.min(60, Math.round(Number(fpsArg)) || 30)) : 30;
+const quality = qualityArg === 'draft' || qualityArg === 'high' ? qualityArg : 'standard';
 try {
-  const job = createRenderJob({ fps: 30, quality: 'standard', format: 'mp4', workers: 1,
+  const job = createRenderJob({ fps, quality, format: 'mp4', workers: 1,
     hdrMode: 'force-sdr', strictness: 'strict',
     producerConfig: { ...DEFAULT_CONFIG, chromePath, enableBrowserPool: false,
       concurrency: 1, disableGpu: true, browserGpuMode: 'software', forceScreenshot: true, useDrawElement: false }

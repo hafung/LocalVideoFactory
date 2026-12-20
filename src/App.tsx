@@ -1423,9 +1423,9 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
             <span className={`scene-type ${boundAsset?.thumbnailPath ? 'has-thumb' : ''}`}>
               {boundAsset?.thumbnailPath
                 ? <img className="scene-thumb" loading="lazy" src={`voxweave-library://${boundAsset.id}/thumbnail`} alt=""/>
-                : scene.visual.type === 'kinetic-text' ? <Sparkles size={14}/> : scene.visual.type === 'image' ? <Image size={14}/> : <Video size={14}/>}
+                : scene.visual.type === 'kinetic-text' || scene.visual.type === 'custom-html' ? <Sparkles size={14}/> : scene.visual.type === 'image' ? <Image size={14}/> : <Video size={14}/>}
             </span>
-            <div><b>{scene.script}</b><small>成片 {compositionSeconds(scene.startMs)}–{compositionSeconds(scene.endMs)} 秒 · {scene.visual.type === 'source' ? `原视频 ${((scene.visual.sourceInMs ?? 0) / 1000).toFixed(1)}–${((scene.visual.sourceOutMs ?? 0) / 1000).toFixed(1)} 秒` : scene.visual.type === 'kinetic-text' && originalVideoDurationMs && scene.startMs >= originalVideoDurationMs ? '原视频结束后的补画面' : scene.visual.type === 'kinetic-text' && scene.visual.slide ? `知识图文 · ${slideLayoutLabels[scene.visual.slide.layout]}` : scene.visual.type === 'kinetic-text' ? '动态文字' : scene.visual.type}{index > 0 && scene.visual.assetId && scene.visual.assetId === plan.scenes[index - 1].visual.assetId &&
+            <div><b>{scene.script}</b><small>成片 {compositionSeconds(scene.startMs)}–{compositionSeconds(scene.endMs)} 秒 · {scene.visual.type === 'source' ? `原视频 ${((scene.visual.sourceInMs ?? 0) / 1000).toFixed(1)}–${((scene.visual.sourceOutMs ?? 0) / 1000).toFixed(1)} 秒` : scene.visual.type === 'custom-html' ? '自定义 HTML 动效' : scene.visual.type === 'kinetic-text' && originalVideoDurationMs && scene.startMs >= originalVideoDurationMs ? '原视频结束后的补画面' : scene.visual.type === 'kinetic-text' && scene.visual.slide ? `知识图文 · ${slideLayoutLabels[scene.visual.slide.layout]}` : scene.visual.type === 'kinetic-text' ? '动态文字' : scene.visual.type}{index > 0 && scene.visual.assetId && scene.visual.assetId === plan.scenes[index - 1].visual.assetId &&
               (scene.visual.type === 'image' || scene.visual.sourceInMs === plan.scenes[index - 1].visual.sourceOutMs) ? ' · 延续上一画面' : ''}</small>{scene.visual.type === 'source' && scene.visual.sourceMatch && <small title={scene.visual.sourceMatch.reason}>选段依据：{scene.visual.sourceMatch.reason}</small>}</div>
             <div className="scene-card-actions">
               <button onClick={() => setCandidateSceneId(scene.id)} disabled={working || Boolean(replacingScene)}><RefreshCw size={13}/> 换画面</button>
@@ -1436,7 +1436,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
               >
                 <Pencil size={13}/> {scene.visual.type === 'kinetic-text' ? '编辑图文' : '改为图文卡'}
               </button>
-              {scene.visual.type !== 'kinetic-text' && <select aria-label="分镜运镜" className="scene-motion-select"
+              {scene.visual.type !== 'kinetic-text' && scene.visual.type !== 'custom-html' && <select aria-label="分镜运镜" className="scene-motion-select"
                 value={scene.visual.motion} disabled={working || Boolean(replacingScene)}
                 onChange={event => void updateSceneMotion(scene.id, event.target.value as EditPlan['scenes'][number]['visual']['motion'])}>
                 <option value="none">无运镜</option>

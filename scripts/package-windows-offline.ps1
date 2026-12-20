@@ -53,6 +53,9 @@ try {
   if (-not (Test-Path -LiteralPath $builderCli -PathType Leaf)) { throw "electron-builder CLI not found: $builderCli" }
   $package.build.directories.output = $buildDir
   $package.build.extraResources[0].from = $resourceRoot
+  if ($package.build.extraResources.Count -gt 1 -and $package.build.extraResources[1].to -eq 'skills') {
+    $package.build.extraResources[1].from = (Join-Path $sourceRoot 'skills')
+  }
   $package.build | Add-Member -NotePropertyName afterPack -NotePropertyValue (Join-Path $sourceRoot 'scripts\finalize-shared-codec.mjs') -Force
   $engineInfo = Get-Content (Join-Path $resourceRoot 'engine\build-info.json') -Raw | ConvertFrom-Json
   if (-not $engineInfo.sharedSpeechTokenizer) { throw 'Rebuild/import the Qwen engine with shared speech tokenizer support before packaging.' }
