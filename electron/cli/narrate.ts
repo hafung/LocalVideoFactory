@@ -9,7 +9,8 @@ import { QwenNarrationSynthesizer } from '../composition/qwen-narration.js';
 import { ExternalTtsNarrationSynthesizer } from '../composition/external-tts.js';
 import { resolveEditPlan } from '../composition/resolver.js';
 import { exportAss, exportSrt } from '../composition/subtitle-export.js';
-import { alignNarration, senseVoiceNarrationTranscriber } from '../alignment/narration.js';
+import { alignNarration } from '../alignment/narration.js';
+import { createSenseVoiceSession } from '../alignment/sensevoice-process.js';
 import { QwenEngine } from '../engine.js';
 import { FallbackMediaProbe, FfprobeMediaProbe, type MediaProbe } from '../media/probe.js';
 import { describeTtsModel } from '../tts-model.js';
@@ -140,8 +141,13 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
 
   const probe = createProbe(env, options.probe);
   const warnings: string[] = [];
+  const senseVoiceSession = !options.skipAlignment && env.senseVoiceDir
+    ? createSenseVoiceSession(env.senseVoiceDir)
+    : undefined;
   let narration: NarrationArtifact;
+  let alignmentSource: 'sensevoice' | 'estimated' = 'estimated';
 
+  try {
   if (options.existingAudioPath) {
     const srcAudio = path.resolve(options.existingAudioPath);
     const ext = path.extname(srcAudio).toLowerCase() || '.wav';
@@ -208,13 +214,10 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
       });
       const voiceMap = new Map<string, string>();
       if (options.voiceFile) voiceMap.set(voiceId, path.resolve(options.voiceFile));
-      const senseVoiceResources = !options.skipAlignment && env.senseVoiceDir
-        ? path.dirname(path.dirname(env.senseVoiceDir))
-        : undefined;
       synthesizer = new QwenNarrationSynthesizer(
         engine,
         voiceMap,
-        senseVoiceResources ? senseVoiceNarrationTranscriber(senseVoiceResources) : undefined
+        senseVoiceSession ? (file, signal) => senseVoiceSession.transcribe(file, signal) : undefined
       );
       engineVersion = path.basename(env.enginePath);
       modelVersion = (await describeTtsModel(env.modelDir)).identity;
@@ -241,15 +244,13 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
     });
   }
 
-  let alignmentSource: 'sensevoice' | 'estimated' = 'estimated';
-  if (!options.skipAlignment && env.senseVoiceDir) {
-    const resourcesBase = path.dirname(path.dirname(env.senseVoiceDir));
+  if (senseVoiceSession) {
     let hadFallback = false;
     log('正在使用 SenseVoice 执行词级时间轴对齐…');
     narration = await alignNarration(
       narration,
       draft.scenes,
-      senseVoiceNarrationTranscriber(resourcesBase),
+      (file, signal) => senseVoiceSession.transcribe(file, signal),
       options.signal,
       message => {
         hadFallback = true;
@@ -261,6 +262,9 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
     alignmentSource = hasAlignedToken && !hadFallback ? 'sensevoice' : (hasAlignedToken ? 'sensevoice' : 'estimated');
   } else if (!options.skipAlignment) {
     warnings.push('未检测到本地 SenseVoice 模型，已使用语速估算生成词级时间轴');
+  }
+  } finally {
+    senseVoiceSession?.close();
   }
 
   let sourceMetadata;

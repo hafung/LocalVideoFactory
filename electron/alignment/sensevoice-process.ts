@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,9 @@ export interface SenseVoiceProcessResult {
   speechSegments?: Array<{ startMs: number; endMs: number }>;
 }
 
-const DEFAULT_WORKER_PATH = fileURLToPath(new URL('./sensevoice-worker.js', import.meta.url));
+const ADJACENT_WORKER_PATH = fileURLToPath(new URL('./sensevoice-worker.js', import.meta.url));
+const FALLBACK_WORKER_PATH = path.resolve(path.dirname(ADJACENT_WORKER_PATH), '..', '..', 'dist-electron', 'electron', 'alignment', 'sensevoice-worker.js');
+const DEFAULT_WORKER_PATH = existsSync(ADJACENT_WORKER_PATH) ? ADJACENT_WORKER_PATH : FALLBACK_WORKER_PATH;
 
 export async function alignWithSenseVoiceProcess(
   resources: string,
