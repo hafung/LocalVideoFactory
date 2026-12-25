@@ -408,6 +408,10 @@ export async function scaffoldCustomWorkspace(options: ScaffoldOptions): Promise
     ? `\n    <audio id="narration" class="clip" src="./${relativeAudio}" preload="auto" data-start="0" data-duration="${durationSec}" data-track-index="5"></audio>`
     : '';
 
+  const captionLayerTag = captionsOverlay
+    ? `<div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions"></div>`
+    : `<div id="caption-layer"></div>`;
+
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -424,7 +428,7 @@ export async function scaffoldCustomWorkspace(options: ScaffoldOptions): Promise
     <div class="bg-grid" aria-hidden="true"></div>
     <div class="progress-rail" aria-hidden="true"><span class="progress-fill"></span></div>
     <div id="scene-layer"></div>
-    <div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions"></div>${audioTag}
+    ${captionLayerTag}${audioTag}
   </main>
   <script>window.__VOXWEAVE_TIMELINE__ = ${safeJsonInline(normalizedTimeline)};</script>
   <script src="./scene.js"></script>

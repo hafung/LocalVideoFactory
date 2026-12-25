@@ -12,6 +12,7 @@ import { runNarrate } from './narrate.js';
 import { scaffoldCustomWorkspace } from './scaffold.js';
 import { applyHybridEnhancements } from './hybrid.js';
 import { validateTarget } from './validate.js';
+import { inlineLocalWorkspaceAssets } from './render.js';
 import { runBatch } from './batch.js';
 
 const temporary: string[] = [];
@@ -189,6 +190,12 @@ describe('M4 CLI, Hybrid Custom HTML Scenes & Code-to-Video workflow', () => {
     expect(validation.width).toBe(1920);
     expect(validation.height).toBe(1080);
     expect(validation.hasAudio).toBe(true);
+
+    const inlined = await inlineLocalWorkspaceAssets(await readFile(scaffolded.indexPath, 'utf8'), studioDir);
+    expect(inlined).toContain('data-inlined-from="./styles.css"');
+    expect(inlined).toContain('data-inlined-from="./scene.js"');
+    expect(inlined).toContain('src="./gsap.min.js"');
+    expect(inlined).toContain('src="./hyperframe.runtime.iife.js"');
   });
 
   it('injects hybrid custom scenes and matches local media directory onto remaining scenes', async () => {

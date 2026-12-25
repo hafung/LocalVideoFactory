@@ -96,6 +96,46 @@ async function detectTargetMode(target: string): Promise<{ mode: 'custom' | 'edi
   throw new Error(`目标目录既不包含 index.html 也不包含 edit-plan.json：${resolved}`);
 }
 
+const PRESERVED_EXTERNAL_SCRIPTS = new Set(['gsap.min.js', 'hyperframe.runtime.iife.js']);
+
+/** Inline local stylesheet links and local JS scripts into staging index.html
+ *  so HyperFrames' compiledDir file server always has complete styles and timelines. */
+export async function inlineLocalWorkspaceAssets(html: string, workspaceDir: string): Promise<string> {
+  let result = html;
+
+  const linkRegex = /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>|<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']stylesheet["'][^>]*>/giu;
+  const linkMatches = [...result.matchAll(linkRegex)];
+  for (const match of linkMatches) {
+    const rawHref = (match[1] ?? match[2] ?? '').trim();
+    if (!rawHref || /^https?:\/\//iu.test(rawHref) || rawHref.startsWith('data:')) continue;
+    const cleanHref = rawHref.split(/[?#]/u)[0];
+    const resolved = path.resolve(workspaceDir, cleanHref);
+    const rel = path.relative(workspaceDir, resolved);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !existsSync(resolved)) continue;
+    const css = await readFile(resolved, 'utf8');
+    result = result.replace(match[0], `<style data-inlined-from="${cleanHref}">\n${css}\n</style>`);
+  }
+
+  const scriptRegex = /<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>\s*<\/script>/giu;
+  const scriptMatches = [...result.matchAll(scriptRegex)];
+  for (const match of scriptMatches) {
+    const rawSrc = (match[2] ?? '').trim();
+    if (!rawSrc || /^https?:\/\//iu.test(rawSrc) || rawSrc.startsWith('data:')) continue;
+    const cleanSrc = rawSrc.split(/[?#]/u)[0];
+    if (PRESERVED_EXTERNAL_SCRIPTS.has(path.basename(cleanSrc))) continue;
+    const resolved = path.resolve(workspaceDir, cleanSrc);
+    const rel = path.relative(workspaceDir, resolved);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !existsSync(resolved)) continue;
+    const js = (await readFile(resolved, 'utf8')).replace(/<\/script/giu, '<\\/script');
+    const attrs = `${match[1] ?? ''} ${match[3] ?? ''}`.trim();
+    const typeMatch = attrs.match(/\btype=["']([^"']+)["']/iu);
+    const typeAttr = typeMatch ? ` type="${typeMatch[1]}"` : '';
+    result = result.replace(match[0], `<script${typeAttr} data-inlined-from="${cleanSrc}">\n${js}\n</script>`);
+  }
+
+  return result;
+}
+
 export async function runRender(options: RenderCliOptions): Promise<RenderCliResult> {
   const env = resolveCliEnvironment(options.env);
   const tools = requireRendererTools(env);
@@ -208,7 +248,7 @@ export async function runRender(options: RenderCliOptions): Promise<RenderCliRes
       }
 
       const indexPath = path.join(stagingWorkspace, 'index.html');
-      const html = await readFile(indexPath, 'utf8');
+      let html = await inlineLocalWorkspaceAssets(await readFile(indexPath, 'utf8'), stagingWorkspace);
       const meta = parseHtmlMetadata(html);
       durationMs = manifest?.durationMs ?? (meta.durationSec ? Math.round(meta.durationSec * 1000) : 0);
       if (!durationMs) throw new Error('无法确定合成时长（请检查 data-duration 或 project.json）');
@@ -239,19 +279,19 @@ export async function runRender(options: RenderCliOptions): Promise<RenderCliRes
               }
               : undefined
           });
-          let updatedHtml = html.replace(meta.audioSrc, './assets/narration-mixed.wav');
+          html = html.replace(meta.audioSrc, './assets/narration-mixed.wav');
           if (playbackRate !== 1) {
             durationMs = Math.round(durationMs / playbackRate);
             const scaledSec = (durationMs / 1000).toFixed(3).replace(/0+$/u, '').replace(/\.$/u, '');
-            updatedHtml = updatedHtml.replace(/data-duration=["'][0-9.]+["']/giu, `data-duration="${scaledSec}"`);
+            html = html.replace(/data-duration=["'][0-9.]+["']/giu, `data-duration="${scaledSec}"`);
             const rateHook = `<script>(function(){var r=${playbackRate};for(var k in (window.__timelines||{})){var t=window.__timelines[k];if(t&&typeof t.timeScale==='function')t.timeScale(r);}})();</script>`;
-            updatedHtml = updatedHtml.includes('hyperframe.runtime.iife.js')
-              ? updatedHtml.replace(/<script\s+src=["']\.\/hyperframe\.runtime\.iife\.js["']>/iu, `${rateHook}\n  $&`)
-              : `${updatedHtml}\n${rateHook}`;
+            html = html.includes('hyperframe.runtime.iife.js')
+              ? html.replace(/<script\s+src=["']\.\/hyperframe\.runtime\.iife\.js["']>/iu, `${rateHook}\n  $&`)
+              : `${html}\n${rateHook}`;
           }
-          await writeFile(indexPath, updatedHtml, 'utf8');
         }
       }
+      await writeFile(indexPath, html, 'utf8');
 
       renderWorkspace = stagingWorkspace;
       const renderer = new HyperframesPreviewRenderer(undefined, tools);
