@@ -100,11 +100,12 @@ program
     const lines = [
       `FrameSkiff CLI v${report.version} (${report.platform}/${report.arch}, Node ${report.nodeVersion})`,
       `  Local TTS:      ${report.capabilities.localTts ? 'OK' : 'MISSING'} (${report.paths.enginePath ?? 'n/a'})`,
+      `  System TTS:     ${report.capabilities.systemTts ? 'OK' : 'N/A'} (${report.paths.systemTtsPath ?? 'n/a'})`,
       `  SenseVoice ASR: ${report.capabilities.senseVoiceAlignment ? 'OK' : 'MISSING'} (${report.paths.senseVoiceDir ?? 'n/a'})`,
       `  FFmpeg/FFprobe: ${report.capabilities.ffmpeg ? 'OK' : 'MISSING'} (${report.paths.ffmpegPath ?? 'n/a'})`,
       `  Headless Chrome:${report.capabilities.headlessBrowser ? 'OK' : 'MISSING'} (${report.paths.chromePath ?? 'n/a'})`,
       `  Bundled Skill:  ${report.capabilities.skillBundled ? 'OK' : 'MISSING'} (${report.paths.skillDir ?? 'n/a'})`,
-      `  Capabilities:   narrateLocal=${report.capabilities.canNarrateLocal} snapshot=${report.capabilities.canSnapshot} render=${report.capabilities.canRender}`
+      `  Capabilities:   narrateLocal=${report.capabilities.canNarrateLocal} narrateSystem=${report.capabilities.canNarrateSystem} snapshot=${report.capabilities.canSnapshot} render=${report.capabilities.canRender}`
     ];
     emitCliResult(report, { json: options.json, text: lines.join('\n') });
   });
@@ -189,6 +190,9 @@ program
   .option('--brief <text>', '画面视觉意图提示')
   .option('--source-video <path>', '可选原视频路径')
   .option('--audio <path>', '使用已有旁白音频文件，跳过 TTS 直接对齐并生成 timeline.json')
+  .option('--system-tts', 'macOS 快捷模式：使用系统内置 say 语音（免下载模型）')
+  .option('--system-tts-voice <name>', 'macOS say 音色名（如 Tingting / Mei-Jia / Samantha）')
+  .option('--system-tts-rate <wpm>', 'macOS say 语速（词/分钟，如 195）')
   .option('--external-tts-url <url>', '外部 OpenAI 兼容 TTS Base URL')
   .option('--external-tts-key <key>', '外部 TTS API Key（或使用 VOXWEAVE_EXTERNAL_TTS_KEY）')
   .option('--external-tts-model <model>', '外部 TTS 模型名', 'qwen3-tts')
@@ -222,6 +226,9 @@ program
       visualBrief: options.brief,
       sourceVideoPath: options.sourceVideo,
       existingAudioPath: options.audio,
+      systemTts: Boolean(options.systemTts),
+      systemTtsVoice: options.systemTtsVoice,
+      systemTtsRate: options.systemTtsRate !== undefined ? Number(options.systemTtsRate) : undefined,
       externalTts: externalTtsFromFlags(options),
       temperature: Number(options.temperature),
       precision: options.precision,

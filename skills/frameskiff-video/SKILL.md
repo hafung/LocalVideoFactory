@@ -57,6 +57,7 @@ voxweave narrate \
   --json
 ```
 - Already have a real voice recording? Pass `--audio ./voice.wav` to skip TTS and still get exact word timestamps in `timeline.json`!
+- On **macOS** without local Qwen weights or an API key? Pass `--system-tts` (optional `--system-tts-voice Tingting`) to synthesize instantly with built-in macOS `say` + FFmpeg!
 - Using an external TTS API? Pass `--external-tts-url ... --external-tts-model ... --external-tts-voice ...`.
 - Read `./work/job/timeline.json` immediately after `narrate`: inspect every `scenes[i].startSec`, `durationSec`, and `cues[].words[]` timestamps.
 

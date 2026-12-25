@@ -150,7 +150,7 @@ pnpm cli snapshot ./work/studio --scale 0.5 --json
 pnpm cli render ./work/studio -o ./work/final.mp4 --bgm ./bgm.mp3 --publish-platform douyin --json
 ```
 
-Windows installer users can invoke the exact same commands via `FrameSkiff.exe --cli` or `resources\cli\voxweave.cmd`. See [SKILL.md](skills/frameskiff-video/SKILL.md) and the [build & CLI guide](docs/building.md).
+Windows installer users can invoke the exact same commands via `FrameSkiff.exe --cli` or `resources\cli\voxweave.cmd`. **macOS & Linux developers** can run the full Code-to-Video CLI & Agent Skill natively with `ffmpeg` (`brew install ffmpeg`) + Chrome/Chromium (`pnpm install && pnpm build`); on macOS you can even pass `--system-tts` for zero-download speech drafts alongside `--external-tts-url` or `--audio`. See [SKILL.md](skills/frameskiff-video/SKILL.md) and the [build & CLI guide](docs/building.md).
 
 ## Develop and build
 

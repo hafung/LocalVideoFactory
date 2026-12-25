@@ -35,6 +35,7 @@ export interface CliEnvironment {
   chromePath?: string;
   senseVoiceDir?: string;
   skillDir?: string;
+  systemTtsPath?: string;
 }
 
 export interface CliDoctorReport {
@@ -45,10 +46,12 @@ export interface CliDoctorReport {
   paths: CliEnvironment;
   capabilities: {
     localTts: boolean;
+    systemTts: boolean;
     senseVoiceAlignment: boolean;
     ffmpeg: boolean;
     headlessBrowser: boolean;
     canNarrateLocal: boolean;
+    canNarrateSystem: boolean;
     canSnapshot: boolean;
     canRender: boolean;
     skillBundled: boolean;
@@ -94,7 +97,23 @@ function firstExisting(candidates: Array<string | undefined>): string | undefine
   return undefined;
 }
 
-export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): CliEnvironment {
+function macOsBrowserCandidates(): string[] {
+  const home = os.homedir();
+  return [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
+    path.join(home, 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
+    path.join(home, 'Applications', 'Chromium.app', 'Contents', 'MacOS', 'Chromium')
+  ];
+}
+
+export function resolveCliEnvironment(
+  overrides: Partial<CliEnvironment> = {},
+  platform: NodeJS.Platform = process.platform
+): CliEnvironment {
   const repoRoot = overrides.repoRoot ?? findRepoRoot();
   const packagedResources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const resourceRoot = path.resolve(
@@ -113,7 +132,8 @@ export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): 
     ?? path.join(os.tmpdir(), 'frameskiff-cli')
   );
 
-  const isWin = process.platform === 'win32';
+  const isWin = platform === 'win32';
+  const isMac = platform === 'darwin';
 
   const enginePath = firstExisting([
     overrides.enginePath,
@@ -132,13 +152,15 @@ export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): 
   const ffmpegPath = firstExisting([
     overrides.ffmpegPath,
     process.env.VOXWEAVE_FFMPEG,
-    path.join(resourceRoot, 'ffmpeg', isWin ? 'ffmpeg.exe' : 'ffmpeg')
+    path.join(resourceRoot, 'ffmpeg', isWin ? 'ffmpeg.exe' : 'ffmpeg'),
+    ...(isMac ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg'] : [])
   ]) ?? findOnPath(isWin ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg']);
 
   const ffprobePath = firstExisting([
     overrides.ffprobePath,
     process.env.VOXWEAVE_FFPROBE,
-    path.join(resourceRoot, 'ffmpeg', isWin ? 'ffprobe.exe' : 'ffprobe')
+    path.join(resourceRoot, 'ffmpeg', isWin ? 'ffprobe.exe' : 'ffprobe'),
+    ...(isMac ? ['/opt/homebrew/bin/ffprobe', '/usr/local/bin/ffprobe'] : [])
   ]) ?? findOnPath(isWin ? ['ffprobe.exe', 'ffprobe'] : ['ffprobe']);
 
   const chromePath = firstExisting([
@@ -146,10 +168,12 @@ export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): 
     process.env.VOXWEAVE_CHROME,
     ...(isWin ? [
       path.join(resourceRoot, 'browser', 'chrome-headless-shell-win64', 'chrome-headless-shell.exe')
-    ] : [
-      path.join(resourceRoot, 'browser', 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+    ] : isMac ? [
       path.join(resourceRoot, 'browser', 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
       path.join(resourceRoot, 'browser', 'chrome-headless-shell-mac-x64', 'chrome-headless-shell'),
+      ...macOsBrowserCandidates()
+    ] : [
+      path.join(resourceRoot, 'browser', 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
       '/usr/bin/chromium',
       '/usr/bin/chromium-browser',
       '/usr/bin/google-chrome',
@@ -174,6 +198,13 @@ export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): 
     path.join(repoRoot, 'skills', 'frameskiff-video')
   ]);
 
+  const systemTtsPath = overrides.systemTtsPath === ''
+    ? undefined
+    : firstExisting([
+      overrides.systemTtsPath,
+      ...(isMac ? ['/usr/bin/say'] : [])
+    ]);
+
   return {
     repoRoot,
     resourceRoot,
@@ -185,7 +216,8 @@ export function resolveCliEnvironment(overrides: Partial<CliEnvironment> = {}): 
     ffprobePath,
     chromePath,
     senseVoiceDir,
-    skillDir
+    skillDir,
+    systemTtsPath
   };
 }
 
@@ -193,6 +225,7 @@ export async function inspectCliEnvironment(version: string, overrides: Partial<
   const paths = resolveCliEnvironment(overrides);
   const hasModelWeights = Boolean(paths.modelDir && existsSync(path.join(paths.modelDir, 'config.json')));
   const localTts = Boolean(paths.enginePath && hasModelWeights);
+  const systemTts = Boolean(paths.systemTtsPath && paths.ffmpegPath);
   const senseVoiceAlignment = Boolean(paths.senseVoiceDir && existsSync(path.join(paths.senseVoiceDir, 'tokens.txt')));
   const ffmpeg = Boolean(paths.ffmpegPath && paths.ffprobePath);
   const headlessBrowser = Boolean(paths.chromePath);
@@ -205,10 +238,12 @@ export async function inspectCliEnvironment(version: string, overrides: Partial<
     paths,
     capabilities: {
       localTts,
+      systemTts,
       senseVoiceAlignment,
       ffmpeg,
       headlessBrowser,
       canNarrateLocal: localTts,
+      canNarrateSystem: systemTts,
       canSnapshot: headlessBrowser,
       canRender: headlessBrowser && ffmpeg,
       skillBundled: Boolean(paths.skillDir && existsSync(path.join(paths.skillDir, 'SKILL.md')))

@@ -31,6 +31,34 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  macos-cli:
+    name: macOS CLI E2E (Apple Silicon)
+    runs-on: macos-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install FFmpeg via Homebrew
+        run: brew install ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Run macOS end-to-end Code-to-Video & Hybrid CLI smoke test
+        run: node scripts/smoke-cli-e2e.mjs --test-system-tts --artifacts-dir .cli-smoke-artifacts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-cli-smoke-artifacts
+          path: .cli-smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
   windows-engine:
     name: Windows native engine
     if: github.event_name != 'pull_request'

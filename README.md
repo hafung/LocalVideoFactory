@@ -150,7 +150,7 @@ pnpm cli snapshot ./work/studio --scale 0.5 --json
 pnpm cli render ./work/studio -o ./work/final.mp4 --bgm ./bgm.mp3 --publish-platform douyin --json
 ```
 
-Windows 安装包用户可直接通过 `FrameSkiff.exe --cli` 或 `resources\cli\voxweave.cmd` 调用同一套命令，详见 [构建与 CLI 说明](docs/building.md#cli-code-to-video-创意闭环与-agent-skill) 与 [SKILL.md](skills/frameskiff-video/SKILL.md)。
+Windows 安装包用户可直接通过 `FrameSkiff.exe --cli` 或 `resources\cli\voxweave.cmd` 调用同一套命令；**macOS / Linux 开发者**只需本机安装 `ffmpeg`（`brew install ffmpeg`）与 Chrome/Chromium，克隆仓库 `pnpm install && pnpm build` 后即可原生运行完整 Code-to-Video CLI（macOS 还支持 `--system-tts` 零下载系统语音试跑，也可搭配 `--external-tts-url` 或 `--audio`）。详见 [构建与 CLI 说明](docs/building.md#cli-code-to-video-创意闭环与-agent-skill) 与 [SKILL.md](skills/frameskiff-video/SKILL.md)。
 
 ## 开发与构建
 

@@ -642,7 +642,7 @@ if (cliMode) {
     const cliArgs = process.argv.slice(2);
     const subcommand = cliArgs.find(arg => !arg.startsWith('-'));
     const helpOnly = cliArgs.some(value => ['--help', '-h', '--version', '-V'].includes(value));
-    const skipsLocalTts = cliArgs.includes('--audio') || cliArgs.includes('--external-tts-url')
+    const skipsLocalTts = cliArgs.includes('--audio') || cliArgs.includes('--external-tts-url') || cliArgs.includes('--system-tts')
       || cliArgs.some(arg => arg.startsWith('--audio=') || arg.startsWith('--external-tts-url='));
     const needsLocalModels = !helpOnly && !skipsLocalTts
       && (!subcommand || subcommand === 'tts' || subcommand === 'narrate' || subcommand === 'batch');

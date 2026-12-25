@@ -3,6 +3,7 @@ import type { VideoRenderer, PreparedComposition, RenderProgressHandler, RenderR
 import { compileFixedTemplate, type AssetPathResolver, type FontResolver } from './template-compiler.js';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { access, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,8 +121,11 @@ export class HyperframesPreviewRenderer implements VideoRenderer {
     const controller = new AbortController();
     this.jobs.set(request.jobId, controller);
     try {
+      const adjacentWorker = fileURLToPath(new URL('./export-worker.js', import.meta.url));
+      const fallbackWorker = path.resolve(path.dirname(adjacentWorker), '..', '..', 'dist-electron', 'electron', 'renderers', 'export-worker.js');
+      const workerScript = existsSync(adjacentWorker) ? adjacentWorker : fallbackWorker;
       const workerArgs = [
-        fileURLToPath(new URL('./export-worker.js', import.meta.url)),
+        workerScript,
         request.composition.workspace,
         temporary,
         chromePath,

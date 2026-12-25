@@ -1,8 +1,10 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { planDraft } from '../composition/planner.js';
-import { NarrationService, type NarrationArtifact, type NarrationSynthesizer } from '../composition/narration.js';
+import { NarrationService, type NarrationArtifact, type NarrationSynthesizer, type SegmentSynthesisInput } from '../composition/narration.js';
 import { QwenNarrationSynthesizer } from '../composition/qwen-narration.js';
 import { ExternalTtsNarrationSynthesizer } from '../composition/external-tts.js';
 import { resolveEditPlan } from '../composition/resolver.js';
@@ -42,6 +44,11 @@ export interface NarrateOptions {
   threads?: number;
   /** Skip TTS and align/package an existing audio file instead. */
   existingAudioPath?: string;
+  /** Use macOS built-in `/usr/bin/say` + FFmpeg for zero-download speech synthesis. */
+  systemTts?: boolean;
+  /** Optional macOS `say` voice name (e.g. Tingting / Mei-Jia / Samantha) and speaking rate (wpm). */
+  systemTtsVoice?: string;
+  systemTtsRate?: number;
   /** Use an OpenAI-compatible external TTS endpoint instead of local Qwen3-TTS. */
   externalTts?: {
     baseUrl: string;
@@ -72,6 +79,35 @@ export interface NarrateResult {
   warnings: string[];
   timeline: TimelineDocument;
   plan: EditPlan;
+}
+
+const execFileAsync = promisify(execFile);
+
+export class MacOsSaySynthesizer implements NarrationSynthesizer {
+  constructor(
+    private readonly sayPath: string,
+    private readonly ffmpegPath: string,
+    private readonly voice?: string,
+    private readonly rate?: number
+  ) {}
+
+  async synthesize(input: SegmentSynthesisInput): Promise<void> {
+    const tempAiff = `${input.outputPath}.${randomUUID()}.aiff`;
+    const sayArgs: string[] = [];
+    if (this.voice) sayArgs.push('-v', this.voice);
+    if (this.rate && Number.isFinite(this.rate)) sayArgs.push('-r', String(Math.round(this.rate)));
+    sayArgs.push('-o', tempAiff, input.text);
+    try {
+      await execFileAsync(this.sayPath, sayArgs, { signal: input.signal, timeout: 60_000 });
+      await execFileAsync(
+        this.ffmpegPath,
+        ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', tempAiff, '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', input.outputPath],
+        { signal: input.signal, timeout: 60_000 }
+      );
+    } finally {
+      await rm(tempAiff, { force: true }).catch(() => undefined);
+    }
+  }
 }
 
 function createProbe(env: CliEnvironment, override?: MediaProbe): MediaProbe {
@@ -137,7 +173,17 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
     let engineVersion = 'cli';
     let modelVersion = 'default';
 
-    if (!synthesizer && options.externalTts) {
+    if (!synthesizer && options.systemTts) {
+      if (!env.systemTtsPath) {
+        throw new Error('--system-tts 目前仅支持 macOS（需要系统内置 /usr/bin/say）');
+      }
+      if (!env.ffmpegPath) {
+        throw new Error('使用 --system-tts 需要 FFmpeg（macOS 请运行 brew install ffmpeg）');
+      }
+      synthesizer = new MacOsSaySynthesizer(env.systemTtsPath, env.ffmpegPath, options.systemTtsVoice, options.systemTtsRate);
+      engineVersion = 'macos-say';
+      modelVersion = options.systemTtsVoice || 'default';
+    } else if (!synthesizer && options.externalTts) {
       synthesizer = new ExternalTtsNarrationSynthesizer({
         baseUrl: options.externalTts.baseUrl,
         apiKey: options.externalTts.apiKey,
@@ -150,7 +196,10 @@ export async function runNarrate(options: NarrateOptions): Promise<NarrateResult
       modelVersion = `${options.externalTts.model}:${options.externalTts.voice}`;
     } else if (!synthesizer) {
       if (!env.enginePath || !env.modelDir) {
-        throw new Error('未找到本地 Qwen3-TTS 引擎或模型目录，请通过 --engine/--model 配置，或使用 --external-tts-url / --audio');
+        const hint = env.systemTtsPath
+          ? 'macOS 可直接使用 --system-tts（系统免费语音）、--external-tts-url（外部 TTS API）或 --audio（已有录音）'
+          : '请通过 --engine/--model 配置本地 Qwen3-TTS，或使用 --external-tts-url / --audio';
+        throw new Error(`未找到本地 Qwen3-TTS 引擎或模型目录，${hint}`);
       }
       const engine = new QwenEngine({
         enginePath: env.enginePath,

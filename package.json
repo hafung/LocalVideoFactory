@@ -26,6 +26,7 @@
     "test": "vitest run --exclude \"dist-electron/**\" --exclude \".windows-smoke/**\" --exclude \".windows-stage-*/**\"",
     "start": "electron .",
     "cli": "tsx cli/voxweave.ts",
+    "smoke:cli": "node scripts/smoke-cli-e2e.mjs",
     "verify:resources": "node scripts/verify-offline-resources.mjs",
     "setup:scene-model": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-scene-model.ps1 -Download",
     "smoke:scene-planner": "node scripts/smoke-scene-planner.mjs",

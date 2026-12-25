@@ -312,4 +312,16 @@ describe('M4 CLI, Hybrid Custom HTML Scenes & Code-to-Video workflow', () => {
     expect(doctor.voices.length).toBeGreaterThanOrEqual(4);
     expect(doctor.templates.length).toBeGreaterThanOrEqual(6);
   });
+
+  it('rejects --system-tts cleanly when macOS say binary is unavailable', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'voxweave-systts-'));
+    temporary.push(root);
+    await expect(runNarrate({
+      script: '测试系统语音提示。',
+      outDir: path.join(root, 'job'),
+      systemTts: true,
+      skipAlignment: true,
+      env: { systemTtsPath: '', userDataDir: path.join(root, 'userdata') }
+    })).rejects.toThrow(/macOS/u);
+  });
 });

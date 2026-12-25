@@ -169,7 +169,21 @@ pnpm cli batch .\batch.json -o .\work\batch-out --json
 pnpm cli skill --install .claude/skills/frameskiff-video
 ```
 
-安装包中的应用可通过 `FrameSkiff.exe --cli <子命令>` 或安装目录下的 `resources\cli\voxweave.cmd` 直接调用同一入口（`doctor`、`scaffold`、`inject`、`validate`、`snapshot`、`render`、`skill` 等命令不会触发额外的本地 TTS 模型下载）。旧版单条配音命令仍完全兼容：
+安装包中的应用可通过 `FrameSkiff.exe --cli <子命令>` 或安装目录下的 `resources\cli\voxweave.cmd` 直接调用同一入口（`doctor`、`scaffold`、`inject`、`validate`、`snapshot`、`render`、`skill` 等命令不会触发额外的本地 TTS 模型下载）。
+
+**macOS / Linux 原生运行 CLI**（自动探测 Homebrew FFmpeg、系统 Chrome/Chromium 及 macOS 内置 `say` 语音）：
+
+```bash
+brew install ffmpeg   # macOS（Linux 使用 apt/dnf 安装 ffmpeg 与 chromium）
+pnpm install && pnpm build
+node dist-electron/cli/voxweave.js doctor --json
+# macOS 零下载试跑（也可改用 --external-tts-url 或 --audio）
+node dist-electron/cli/voxweave.js narrate --script "你好帧舟。" --system-tts --skip-alignment -o ./work/job --json
+# 端到端跨平台 CLI 冒烟验证（包含纯自由 Code-to-Video 与混合自定义分镜导出）
+pnpm smoke:cli
+```
+
+旧版单条配音命令仍完全兼容：
 
 ```powershell
 pnpm cli --text '一段文案，自动成为一条片。' --output .\hello.mp3 --format mp3 --language Chinese
