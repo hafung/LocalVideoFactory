@@ -323,8 +323,8 @@ function starterScript(preset: ScaffoldPreset, captionsOverlay: boolean): string
     captionTl.set(line, { autoAlpha: 0 }, 0);
     captionTl.set(line, { autoAlpha: 1 }, cue.startSec);
     for (const item of spans) {
-      captionTl.set(item.span, { className: 'active' }, item.word.startSec);
-      captionTl.set(item.span, { className: '' }, item.word.endSec);
+      captionTl.set(item.span, { attr: { class: 'active' } }, item.word.startSec);
+      captionTl.set(item.span, { attr: { class: '' } }, item.word.endSec);
     }
     captionTl.set(line, { autoAlpha: 0 }, cue.endSec);
   }

@@ -69,6 +69,11 @@ export async function startWorkspaceServer(rootDir: string): Promise<{ url: stri
       }
       const info = await stat(resolved).catch(() => undefined);
       if (!info?.isFile()) {
+        if (rel === 'favicon.ico') {
+          res.statusCode = 204;
+          res.end();
+          return;
+        }
         res.statusCode = 404;
         res.end('Not found');
         return;

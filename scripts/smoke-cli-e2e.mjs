@@ -60,13 +60,21 @@ function createToneWav(durationSec = 2.6, sampleRate = 24_000, freqHz = 330) {
 }
 
 async function runCliJson(args) {
-  const { stdout, stderr } = await execFileAsync(process.execPath, [cliEntry, ...args], {
-    cwd: repoRoot,
-    maxBuffer: 20 * 1024 * 1024,
-    timeout: 180_000
-  });
-  if (stderr.trim()) process.stderr.write(stderr);
-  return JSON.parse(stdout);
+  try {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [cliEntry, ...args], {
+      cwd: repoRoot,
+      maxBuffer: 20 * 1024 * 1024,
+      timeout: 180_000
+    });
+    if (stderr.trim()) process.stderr.write(stderr);
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (error && typeof error === 'object') {
+      if (error.stdout) process.stderr.write(`[smoke:cli stdout]\n${error.stdout}\n`);
+      if (error.stderr) process.stderr.write(`[smoke:cli stderr]\n${error.stderr}\n`);
+    }
+    throw error;
+  }
 }
 
 function assert(condition, message) {
