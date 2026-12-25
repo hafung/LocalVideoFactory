@@ -64,9 +64,15 @@ try {
     }
     & $NodePath $PnpmCliPath run build
     if ($LASTEXITCODE -ne 0) { throw "Local production build failed ($LASTEXITCODE)." }
-    $env:VOXWEAVE_RESOURCE_ROOT = Join-Path $sourceRoot 'resources'
+    $resourceDir = Join-Path $sourceRoot 'resources'
+    $cliShimPath = Join-Path $stageRoot 'voxweave.cmd'
+    $cliEntry = Join-Path $stageRoot 'dist-electron\cli\voxweave.js'
+    $cliShim = "@echo off`r`nsetlocal`r`nif not defined VOXWEAVE_RESOURCE_ROOT set `"VOXWEAVE_RESOURCE_ROOT=$resourceDir`"`r`n`"$NodePath`" `"$cliEntry`" %*`r`n"
+    [IO.File]::WriteAllText($cliShimPath, $cliShim, [Text.Encoding]::ASCII)
+    $env:VOXWEAVE_RESOURCE_ROOT = $resourceDir
     Remove-Item Env:ELECTRON_RUN_AS_NODE, Env:VITE_DEV_SERVER_URL -ErrorAction SilentlyContinue
     Write-Host "Local app: $stageRoot" -ForegroundColor Green
+    Write-Host "Local CLI: $cliShimPath" -ForegroundColor Green
     Write-Host "Shared models and engines: $env:VOXWEAVE_RESOURCE_ROOT" -ForegroundColor Green
     if (-not $PrepareOnly) {
       & $NodePath (Join-Path $stageRoot 'node_modules\electron\cli.js') '.'

@@ -312,7 +312,7 @@ describe('M4 CLI, Hybrid Custom HTML Scenes & Code-to-Video workflow', () => {
   });
 
   it('reports bundled frameskiff-video skill and environment metadata in doctor', async () => {
-    const doctor = await inspectCliEnvironment('0.7.0');
+    const doctor = await inspectCliEnvironment('0.7.1');
     expect(doctor.capabilities.skillBundled).toBe(true);
     expect(doctor.paths.skillDir).toBeDefined();
     expect(existsSync(path.join(doctor.paths.skillDir!, 'SKILL.md'))).toBe(true);

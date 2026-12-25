@@ -24,7 +24,7 @@ import type { VideoFontId } from '../shared/fonts.js';
 import type { PublishingPlatform } from '../shared/publishing.js';
 import { AUDIO_FORMATS, LANGUAGES, type AudioFormat, type Language, type SynthesisRequest } from '../shared/types.js';
 
-const CLI_VERSION = '0.7.0';
+const CLI_VERSION = '0.7.1';
 
 function collectValues(value: string, previous: string[] = []): string[] {
   return [...previous, value];
