@@ -26,12 +26,21 @@
 
 ## 先看项目演示
 
+### 🤖 Code-to-Video 实机样片（AI Agent 调用帧舟 CLI 全本地生成）
+
+![帧舟 v0.7 Code-to-Video 五幕动效演示（AI Agent 全本地生成）](docs/demos/code-to-video-demo.gif)
+
+> **22 秒 1080p 30fps · 0 独显全本地生成**：配音（Vivian）、SenseVoice 毫秒级词轨对齐、五幕 GSAP/SVG 动态图形、`voxweave snapshot` 九宫格视觉自检迭代与最终 MP4 压制全部由外部 AI Agent 调用帧舟 CLI 在本机完成。
+> [观看 1080p 有声成片 MP4](docs/demos/FrameSkiff_v07_CodeToVideo_1080p.mp4?raw=true) · [查看九宫格视觉审片图](docs/demos/code-to-video-contact-sheet.png)
+
+### 🎬 桌面工作台功能演示
+
 https://github.com/user-attachments/assets/723e1f45-4b08-49d9-9ba9-29a704ffc896
 
-| 文案成片 | 口播精剪前后对照 |
-| --- | --- |
-| [观看有声 MP4](docs/demos/frameskiff-script.mp4?raw=true) · [封面](docs/demos/frameskiff-script.jpg) · [发布文案](docs/demos/frameskiff-script-post.txt) | [观看有声 MP4](docs/demos/frameskiff-talk.mp4?raw=true) · [封面](docs/demos/frameskiff-talk.jpg) · [发布文案](docs/demos/frameskiff-talk-post.txt) |
-| 从文案生成旁白和字幕，再更换一个分镜画面。 | 对同一段合成原声缩短长停顿、补字幕和提示卡。 |
+| Code-to-Video（AI Agent + CLI） | 文案成片 | 口播精剪前后对照 |
+| --- | --- | --- |
+| [1080p 有声 MP4](docs/demos/FrameSkiff_v07_CodeToVideo_1080p.mp4?raw=true) · [九宫格审片图](docs/demos/code-to-video-contact-sheet.png) · [动图](docs/demos/code-to-video-demo.gif) | [观看有声 MP4](docs/demos/frameskiff-script.mp4?raw=true) · [封面](docs/demos/frameskiff-script.jpg) · [发布文案](docs/demos/frameskiff-script-post.txt) | [观看有声 MP4](docs/demos/frameskiff-talk.mp4?raw=true) · [封面](docs/demos/frameskiff-talk.jpg) · [发布文案](docs/demos/frameskiff-talk-post.txt) |
+| AI Agent 读 `timeline.json` 毫秒踩词写 5 幕 GSAP 动效，截接触表自审后导出。 | 从文案生成旁白和字幕，再更换一个分镜画面。 | 对同一段合成原声缩短长停顿、补字幕和提示卡。 |
 
 [查看播放器、源素材和复现步骤](docs/demos/README.md)
 
@@ -149,6 +158,8 @@ pnpm cli snapshot ./work/studio --scale 0.5 --json
 # 5. 一键导出 1080p MP4（支持 BGM 闪避混音、发布包与 batch.json 批量生产）
 pnpm cli render ./work/studio -o ./work/final.mp4 --bgm ./bgm.mp3 --publish-platform douyin --json
 ```
+
+![voxweave snapshot 自动生成的九宫格分镜审片接触表](docs/demos/code-to-video-contact-sheet.png)
 
 Windows 安装包用户可直接通过 `FrameSkiff.exe --cli` 或 `resources\cli\voxweave.cmd` 调用同一套命令；**macOS / Linux 开发者**只需本机安装 `ffmpeg`（`brew install ffmpeg`）与 Chrome/Chromium，克隆仓库 `pnpm install && pnpm build` 后即可原生运行完整 Code-to-Video CLI（macOS 还支持 `--system-tts` 零下载系统语音试跑，也可搭配 `--external-tts-url` 或 `--audio`）。详见 [构建与 CLI 说明](docs/building.md#cli-code-to-video-创意闭环与-agent-skill) 与 [SKILL.md](skills/frameskiff-video/SKILL.md)。
 

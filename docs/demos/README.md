@@ -6,6 +6,7 @@ https://github.com/user-attachments/assets/723e1f45-4b08-49d9-9ba9-29a704ffc896
 
 | 样片 | 输出 | 输入与实际操作 |
 | --- | --- | --- |
+| Code-to-Video（AI Agent + CLI） | [MP4 · 22 秒 1080p](FrameSkiff_v07_CodeToVideo_1080p.mp4?raw=true) · [九宫格审片图](code-to-video-contact-sheet.png) · [动图](code-to-video-demo.gif) | 外部 AI Agent 调用 `voxweave` CLI 完成本地 Vivian 配音、SenseVoice 词轨对齐、五幕自定义 HTML/GSAP/SVG 动效、`snapshot` 看图自检迭代与 BGM 混音压制。 |
 | 文案成片 | [MP4 · 39 秒](frameskiff-script.mp4?raw=true) · [封面](frameskiff-script.jpg) · [文案](frameskiff-script-post.txt) | 用[演示文案](frameskiff-script.txt)在本机生成旁白和字幕，以帧舟界面截图为分镜素材，其中一处换成字幕编辑画面。 |
 | 口播精剪前后对照 | [MP4 · 18 秒](frameskiff-talk.mp4?raw=true) · [封面](frameskiff-talk.jpg) · [文案](frameskiff-talk-post.txt) | 用[同一段演示原片](frameskiff-talk-source.mp4?raw=true)对比剪辑前后。原声使用本地合成语音，句间加入长停顿以展示处理效果。从 10.10 秒缩短到约 8.12 秒，并添加了字幕和人工设置的提示卡。 |
 
