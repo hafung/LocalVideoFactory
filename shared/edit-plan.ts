@@ -305,13 +305,13 @@ export type CreateDraftEditPlanInput = DraftPlanRequest & {
   now?: Date;
 };
 
-const CANVASES = {
+export const CANVASES = {
   '9:16': { width: 1080, height: 1920 },
   '16:9': { width: 1920, height: 1080 },
   '1:1': { width: 1080, height: 1080 }
 } as const;
 
-function orientationFor(aspectRatio: NonNullable<CreateDraftEditPlanInput['aspectRatio']>): VisualIntent['orientation'] {
+export function orientationFor(aspectRatio: NonNullable<CreateDraftEditPlanInput['aspectRatio']>): VisualIntent['orientation'] {
   if (aspectRatio === '9:16') return 'portrait';
   if (aspectRatio === '16:9') return 'landscape';
   return 'square';

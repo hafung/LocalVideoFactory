@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createDemoPlan } from '../electron/composition/demo.js';
+import { buildTimelineDocument } from '../shared/cli-contract.js';
 import { QwenEngine } from '../electron/engine.js';
 import {
   emitCliResult,
@@ -24,7 +26,7 @@ import type { VideoFontId } from '../shared/fonts.js';
 import type { PublishingPlatform } from '../shared/publishing.js';
 import { AUDIO_FORMATS, LANGUAGES, type AudioFormat, type Language, type SynthesisRequest } from '../shared/types.js';
 
-const CLI_VERSION = '0.7.1';
+const CLI_VERSION = '0.7.2';
 
 function collectValues(value: string, previous: string[] = []): string[] {
   return [...previous, value];
@@ -80,7 +82,7 @@ function parseKeyValuePairs(entries: string[] = []): Record<string, string> | un
 
 const program = new Command();
 program
-  .name('voxweave')
+  .name('frameskiff')
   .description('帧舟 FrameSkiff · Agent-First 本地视频创作、Code-to-Video 与批量生产 CLI')
   .version(CLI_VERSION);
 
@@ -108,6 +110,26 @@ program
       `  Capabilities:   narrateLocal=${report.capabilities.canNarrateLocal} narrateSystem=${report.capabilities.canNarrateSystem} snapshot=${report.capabilities.canSnapshot} render=${report.capabilities.canRender}`
     ];
     emitCliResult(report, { json: options.json, text: lines.join('\n') });
+  });
+
+program
+  .command('demo')
+  .description('创建内置示例工程和时间轴，无需下载模型。请选择新目录。')
+  .requiredOption('-o, --output <dir>', '新工程目录')
+  .option('--json', '输出机器可读 JSON')
+  .action(async options => {
+    const outDir = path.resolve(options.output);
+    await mkdir(path.dirname(outDir), { recursive: true });
+    await mkdir(outDir); // Never overwrite an existing project.
+    const plan = await createDemoPlan(resolveCliEnvironment().resourceRoot, outDir);
+    const timeline = buildTimelineDocument(plan, {
+      language: 'Chinese', alignmentSource: 'estimated', audioPath: './artifacts/narration.wav'
+    });
+    const editPlanPath = path.join(outDir, 'edit-plan.json');
+    const timelinePath = path.join(outDir, 'timeline.json');
+    await writeFile(editPlanPath, JSON.stringify(plan, null, 2));
+    await writeFile(timelinePath, JSON.stringify(timeline, null, 2));
+    emitCliResult({ editPlanPath, timelinePath }, { json: options.json, text: [editPlanPath, timelinePath].join('\n') });
   });
 
 // 2. tts (legacy compatible)
@@ -296,7 +318,7 @@ program
         `Code-to-Video 创意工作区已就绪：${result.workspace}`,
         `  入口：${result.indexPath} (${result.width}×${result.height} · ${(result.durationMs / 1000).toFixed(2)}s)`,
         `  样式与动效：${result.stylesPath} · ${result.sceneScriptPath}`,
-        `  下一步：编辑 scene.js / styles.css / index.html 后运行 voxweave snapshot ${result.workspace}`
+        `  下一步：编辑 scene.js / styles.css / index.html 后运行 frameskiff snapshot ${result.workspace}`
       ].join('\n')
     });
   });
@@ -587,23 +609,23 @@ program
       json: options.json,
       text: [
         `内置 Skill 路径：${skillDir}`,
-        `  安装到项目或 Agent 目录：voxweave skill --install .claude/skills/frameskiff-video`,
-        `  查看内容：voxweave skill --print`
+        `  安装到项目或 Agent 目录：frameskiff skill --install .claude/skills/frameskiff-video`,
+        `  查看内容：frameskiff skill --print`
       ].join('\n')
     });
   });
 
 // Backwards-compatible invocation: `voxweave -t "文案" -o out.wav` routes to `tts`.
-const rawArgs = process.argv.slice(2);
+const rawArgs = process.argv.slice(process.versions.electron && !process.defaultApp ? 1 : 2);
 const knownCommands = new Set(program.commands.map(cmd => cmd.name()));
 const firstArg = rawArgs[0];
 const argv = firstArg && !knownCommands.has(firstArg) && (rawArgs.includes('-t') || rawArgs.includes('--text'))
-  ? [process.argv[0], process.argv[1], 'tts', ...rawArgs]
-  : process.argv;
+  ? ['tts', ...rawArgs]
+  : rawArgs;
 
-program.parseAsync(argv)
+program.parseAsync(argv, { from: 'user' })
   .catch(error => {
-    console.error(`voxweave: ${error instanceof Error ? error.message : error}`);
+    console.error(`frameskiff: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;
   })
   .finally(() => {

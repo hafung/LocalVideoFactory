@@ -53,7 +53,7 @@ try {
   & $node (Join-Path $PSScriptRoot 'create-model-downloads.mjs') $sourceResources $project
   if ($LASTEXITCODE -ne 0) { throw 'Model download catalog generation failed.' }
   New-Item -ItemType Directory -Force -Path $resourceRoot | Out-Null
-  foreach ($folder in @('engine', 'ffmpeg', 'browser', 'cli')) {
+  foreach ($folder in @('engine', 'ffmpeg', 'browser', 'cli', 'demo')) {
     Copy-Item -LiteralPath (Join-Path $sourceResources $folder) -Destination $resourceRoot -Recurse
   }
   $semantic = Join-Path $resourceRoot 'semantic'

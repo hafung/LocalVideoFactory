@@ -158,6 +158,7 @@ export interface VoxWeaveApi {
   updateCaptions(projectId: string, settings: { mode: import('./edit-plan.js').CaptionHighlight; edits?: Array<{ cueId: string; text: string }> }): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
   updateTemplate(projectId: string, settings: {
     templateId: import('./templates.js').PackagingTemplateId;
+    aspectRatio?: import('./templates.js').AspectRatio;
     captionStyle?: import('./templates.js').CaptionStyle;
     captionPosition?: import('./templates.js').CaptionPosition;
     captionSize?: import('./templates.js').CaptionSize;
@@ -170,6 +171,7 @@ export interface VoxWeaveApi {
   listCreationPresets(): Promise<import('./templates.js').CreationPreset[]>;
   saveCreationPreset(input: import('./templates.js').SaveCreationPresetInput): Promise<import('./templates.js').CreationPreset>;
   deleteCreationPreset(id: string): Promise<void>;
+  openDemoProject(): Promise<{ plan: EditPlan; preview: NonNullable<CompositionProgressEvent['preview']> }>;
   resumeLastProject(): Promise<{ plan: EditPlan; preview?: CompositionProgressEvent['preview'] } | null>;
   listProjects(): Promise<ProjectSummary[]>;
   openProject(projectId: string): Promise<{ plan: EditPlan; preview?: CompositionProgressEvent['preview'] }>;

@@ -10,12 +10,19 @@
     h1,h2{margin:0}header img{width:3rem;height:3rem}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:1.25rem}
     article{padding:1rem;background:#171e26;border:1px solid #32404b;border-radius:1rem}p{line-height:1.6;color:#bac8ce}
     video{display:block;width:100%;aspect-ratio:9/16;max-height:64vh;background:#10151b;border-radius:.55rem}
+    .wide {grid-column:1/-1} .wide video{aspect-ratio:16/9}
     nav{display:flex;flex-wrap:wrap;gap:1rem;margin-top:1rem}a{color:#d9ff69;text-underline-offset:.22em}
   </style>
 </head>
 <body>
   <header><img src="../../build/icon.png" alt=""><h1>帧舟成片演示</h1></header>
   <main>
+    <article class="wide">
+      <h2>Code-to-Video · 五幕动效</h2>
+      <p>22 秒横屏短片。配音和分镜跟随同一条时间轴。</p>
+      <video controls playsinline preload="metadata" aria-label="五幕动效样片" src="FrameSkiff_v07_CodeToVideo_1080p.mp4"></video>
+      <nav><a href="code-to-video-contact-sheet.png">审片图</a><a href="../../examples/code-to-video/README.md">工程与复现步骤</a></nav>
+    </article>
     <article>
       <h2>文案成片</h2>
       <p>输入文案，在本机生成旁白和字幕，再换一个分镜画面。</p>

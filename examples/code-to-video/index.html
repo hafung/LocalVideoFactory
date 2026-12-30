@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:">
+  <title>FrameSkiff v0.7.0</title>
+  <link rel="stylesheet" href="./fonts.css"><link rel="stylesheet" href="./styles.css">
+  <script src="./gsap.min.js"></script>
+  <script>window.__timelines = window.__timelines || {};</script>
+</head>
+<body>
+  <main id="stage" data-composition-id="voxweave-main" data-start="0" data-duration="22" data-width="1920" data-height="1080">
+    <section id="hook" class="act">
+      <div class="grid"></div>
+      <div class="tracks">
+        <div class="picture">
+          <div class="ruler"></div>
+          <div class="film"></div>
+          <i class="head"></i>
+        </div>
+        <div class="sound">
+          <svg viewBox="0 0 1470 148" id="soundline"></svg>
+          <i class="head"></i>
+        </div>
+        <div class="error e1"><svg viewBox="0 0 32 32"><path d="M14 5q2-3 4 0l12 21q1 2-2 2H4q-3 0-2-2Z M16 12v7m0 4v.3"/></svg>音画错位</div>
+        <div class="error e2"><svg viewBox="0 0 32 32"><ellipse cx="16" cy="9" rx="12" ry="5"/><path d="M4 9v14c0 7 24 7 24 0V9M4 16c0 7 24 7 24 0"/></svg>Token 告急</div>
+      </div>
+      <h1 class="question">为什么总是<span>错位</span><b>？</b></h1>
+      <i class="splice"></i>
+    </section>
+    <section id="metric" class="act">
+      <div class="orbital"></div>
+      <div class="measure">
+        <div class="counter"><strong>0</strong><em>%</em></div>
+        <div class="gauge"><div class="gauge-fill"></div></div>
+        <h2>节省云端 Token</h2>
+      </div>
+      <div class="services">
+        <article>
+          <i><svg viewBox="0 0 48 48"><rect x="17" y="4" width="14" height="26" rx="7"/><path d="M10 22a14 14 0 0 0 28 0M24 36v8m-7 0h14"/></svg></i>
+          <h3>本地免费配音</h3><div class="glyph bars"></div>
+        </article>
+        <article>
+          <i><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="18"/><path d="M24 12v13l8 4M24 6v2M6 24h2m32 0h2M24 40v2"/></svg></i>
+          <h3>毫秒词轨</h3><div class="glyph slices"><b></b><b></b><b></b><b></b><b></b><i></i></div>
+        </article>
+        <article>
+          <i><svg viewBox="0 0 48 48"><path d="M28 10H11q-5 0-5 5v22q0 5 5 5h22q5 0 5-5V20M21 27 42 6M30 6h12v12"/></svg></i>
+          <h3>确定性导出</h3><div class="glyph export"><b></b><b></b><b></b><svg viewBox="0 0 32 32"><path d="m9 16 5 5L24 11"/></svg></div>
+        </article>
+      </div>
+    </section>
+    <section id="code" class="act">
+      <div class="rays"></div>
+      <div class="console">
+        <div class="titlebar"><i></i><i></i><i></i><b>FrameSkiff&nbsp; — &nbsp;zsh</b></div>
+        <div class="prompt"><img src="./assets/icon.svg">FrameSkiff <span>v0.7.0</span><small>~/demo-v07</small></div>
+        <div class="lines">
+          <p><i>❯</i><code>voxweave <b>narrate</b> <span>--script-file</span> script.txt <span>-o</span> job <span>--aspect</span> 16:9</code></p>
+          <p><i>❯</i><code>voxweave <b>scaffold</b> <span>--timeline</span> job/timeline.json <span>-o</span> studio</code></p>
+          <p><i>❯</i><code>voxweave <b>snapshot</b> studio <span>--scale</span> 0.5</code></p>
+          <p><i>❯</i><code>voxweave <b>render</b> studio <span>-o</span> film.mp4 <span>--fps</span> 30</code></p>
+          <i class="cursor"></i>
+        </div>
+        <div class="console-foot"><span></span><strong></strong><em></em></div>
+      </div>
+      <aside class="review">
+        <header><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>contact-sheet.png</header>
+        <div class="cells"><i><img src="./assets/stills/frame-001-2.32s.png"></i><i><img src="./assets/stills/frame-002-7.45s.png"></i><i><img src="./assets/stills/frame-003-15.35s.png"></i><i><img src="./assets/stills/frame-004-21.52s.png"></i></div>
+      </aside>
+    </section>
+    <section id="flow" class="act">
+      <div class="dotfield"></div>
+      <div class="rig">
+        <svg class="wires" viewBox="0 0 1700 360" fill="none"></svg>
+        <article><div class="drawing script"><i></i><i></i><div class="voice bars"></div></div>
+          <h3>Script / Audio</h3></article>
+        <article><div class="drawing sync"><div class="ticks"></div><b>帧</b><b>舟</b><i></i></div>
+          <h3>SenseVoice 词轨</h3></article>
+        <article><div class="drawing photo"><img src="./assets/ridge-2.svg"><b>&lt;/&gt;</b></div>
+          <h3>HTML/GSAP</h3><small>+ 实拍混剪</small></article>
+        <article><div class="drawing mp4"><i></i><i></i><i><svg viewBox="0 0 32 32"><path d="M8 6q0-4 4-2l17 10q3 2 0 4L12 28q-4 2-4-2Z"/></svg></i></div>
+          <h3>1080p MP4</h3></article>
+      </div>
+      <div class="processor"><svg viewBox="0 0 40 40"><path d="M8 8h24v24H8zM15 15h10v10H15zM14 3v5m6-5v5m6-5v5M14 32v5m6-5v5m6-5v5M3 14h5m-5 6h5m-5 6h5m24-12h5m-5 6h5m-5 6h5"/></svg> CPU ONLY <i>·</i> <b>0 GPU</b></div>
+    </section>
+    <section id="brand" class="act">
+      <div class="halo"></div><div class="orbits"></div>
+      <div class="mark"><img src="./assets/icon.svg"><i></i></div>
+      <div class="wordmark"><strong>FrameSkiff</strong><b>帧舟</b><em>v0.7</em></div>
+      <h2>这条片，由 <span>AI Agent</span> 全本地生成</h2>
+      <footer><b>MIT Open Source</b><i>·</i>github.com/hafung/LocalVideoFactory</footer>
+    </section>
+    <div class="cut"></div>
+    <div id="caption-layer" data-composition-id="voxweave-captions" data-start="0" data-track-index="4" data-timeline-role="captions"></div>
+    <audio id="narration" class="clip" src="./assets/narration.wav" preload="auto" data-start="0" data-duration="22" data-track-index="5"></audio>
+  </main>
+  <script>window.__VOXWEAVE_TIMELINE__ = /* TIMELINE */;</script>
+  <script src="./assets/wave.js"></script><script src="./scene.js"></script>
+  <script src="./hyperframe.runtime.iife.js"></script>
+</body>
+</html>

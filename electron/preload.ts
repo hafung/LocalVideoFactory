@@ -77,6 +77,7 @@ const api: VoxWeaveApi = {
   listCreationPresets: () => ipcRenderer.invoke('presets:list'),
   saveCreationPreset: input => ipcRenderer.invoke('presets:save', input),
   deleteCreationPreset: id => ipcRenderer.invoke('presets:delete', id),
+  openDemoProject: () => ipcRenderer.invoke('composition:open-demo'),
   resumeLastProject: () => ipcRenderer.invoke('composition:resume-last'),
   listProjects: () => ipcRenderer.invoke('composition:list-projects'),
   openProject: projectId => ipcRenderer.invoke('composition:open-project', projectId),

@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { exportAss, exportSrt } from './composition/subtitle-export.js';
 import { QwenEngine, type EngineConfig } from './engine.js';
+import { createDemoPlan } from './composition/demo.js';
 import { planDraft } from './composition/planner.js';
 import { directorySizeBytes, EditPlanStore } from './composition/project-store.js';
 import { NarrationService } from './composition/narration.js';
@@ -41,9 +42,10 @@ import {
   type OptionalModel,
   type OptionalModelStatus
 } from '../shared/model-downloads.js';
-import { DraftPlanRequestSchema, EditPlanSchema, type EditPlan } from '../shared/edit-plan.js';
+import { CANVASES, orientationFor, DraftPlanRequestSchema, EditPlanSchema, type EditPlan } from '../shared/edit-plan.js';
 import { CaptionHighlightSchema } from '../shared/edit-plan.js';
 import {
+  AspectRatioSchema,
   CaptionPositionSchema,
   CaptionSizeSchema,
   CaptionStyleSchema,
@@ -449,7 +451,7 @@ async function runCompositionSmoke(window: BrowserWindow, resultPath: string): P
       const poll = () => {
         const error = document.querySelector('.preview-error')?.textContent?.trim();
         if (error) return finish(reject, new Error(error));
-        const player = document.querySelector('hyperframes-player');
+        const player = [...document.querySelectorAll('hyperframes-player')].find(el => el.getAttribute('src') === event.preview.entryUrl);
         if (player?.ready && player.getAttribute('src') === event.preview.entryUrl) {
           const observedDuration = player.duration;
           player.muted = true;
@@ -459,7 +461,7 @@ async function runCompositionSmoke(window: BrowserWindow, resultPath: string): P
             player.pause();
             const settleStarted = Date.now();
             const settle = () => {
-              const currentPlayer = document.querySelector('hyperframes-player');
+              const currentPlayer = [...document.querySelectorAll('hyperframes-player')].find(el => el.getAttribute('src') === event.preview.entryUrl);
               if ((!currentPlayer?.ready || !currentPlayer.isConnected) && Date.now() - settleStarted < 5000) return setTimeout(settle, 100);
               if (!currentPlayer) return finish(reject, new Error('HyperFrames Player was removed during playback'));
               currentPlayer.seek(Math.min(0.25, observedDuration / 2));
@@ -496,7 +498,28 @@ async function runCompositionSmoke(window: BrowserWindow, resultPath: string): P
       if (event.phase === 'error' || event.phase === 'cancelled') finish(reject, new Error(event.message));
       else if (event.phase === 'complete' && event.preview) waitForPlayer(event);
     });
-    window.voxweave.generateComposition(${request}).catch(error => finish(reject, error));
+    if (${process.env.VOXWEAVE_DEMO_SMOKE === '1'}) {
+      (async () => {
+        const waitFor = async selector => {
+          for (let i = 0; i < 400; i++) {
+            const element = document.querySelector(selector);
+            if (element) return element;
+            await new Promise(done => setTimeout(done, 75));
+          }
+          throw new Error('Demo UI timeout: ' + selector);
+        };
+        (await waitFor('.setup-modal .demo-open:enabled')).click();
+        await waitFor('.demo-hint');
+        (await waitFor('.template-pill:last-child:enabled')).click();
+        await waitFor('.template-pill:last-child.is-active');
+        await waitFor('.export-primary:enabled');
+        const state = await window.voxweave.resumeLastProject();
+        if (state?.plan.template.id !== 'paper-whiteboard' || (await window.voxweave.modelSetupStatus()).state !== 'setup') {
+          throw new Error('Demo must allow a template change without a model download');
+        }
+        waitForPlayer(state);
+      })().catch(error => finish(reject, error));
+    } else window.voxweave.generateComposition(${request}).catch(error => finish(reject, error));
   })`, true) as Record<string, unknown>;
   const previewFrames = await Promise.all(window.webContents.mainFrame.framesInSubtree
     .filter(frame => frame !== window.webContents.mainFrame)
@@ -528,7 +551,7 @@ async function runCompositionSmoke(window: BrowserWindow, resultPath: string): P
   await mkdir(path.dirname(screenshotPath), { recursive: true });
   await writeFile(screenshotPath, screenshot.toPNG());
   const libraryManagerVerified = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
-    document.querySelector('.library-button')?.click();
+    document.querySelector('.library-button[aria-label="素材库"]')?.click();
     const start = Date.now();
     const poll = () => {
       const panel = document.querySelector('.library-panel');
@@ -639,8 +662,8 @@ if (cliMode) {
   process.argv.splice(process.argv.indexOf('--cli'), 1);
   void app.whenReady().then(async () => {
     initializeModelDownloader();
-    const cliArgs = process.argv.slice(2);
-    const subcommand = cliArgs.find(arg => !arg.startsWith('-'));
+    const cliArgs = process.argv.slice(process.defaultApp ? 2 : 1);
+    const subcommand = cliArgs[0]?.startsWith('-') ? undefined : cliArgs[0];
     const helpOnly = cliArgs.some(value => ['--help', '-h', '--version', '-V'].includes(value));
     const skipsLocalTts = cliArgs.includes('--audio') || cliArgs.includes('--external-tts-url') || cliArgs.includes('--system-tts')
       || cliArgs.some(arg => arg.startsWith('--audio=') || arg.startsWith('--external-tts-url='));
@@ -1403,6 +1426,21 @@ if (cliMode) {
     job?.planner.dispose();
     job?.visionModel?.dispose();
   });
+  ipcMain.handle('composition:open-demo', async () => {
+    if (projectLocks.size || compositionJobs.size || exportJobs.size) throw new Error('请等待当前任务完成后打开示例');
+    const id = 'demo-' + randomUUID();
+    projectLocks.add(id);
+    try {
+      const plan = await createDemoPlan(resourceRoot(), path.join(projectsRoot, id));
+      const result = await preparePreview(plan);
+      await editPlans.save(plan);
+      settings.set('lastProjectId', id);
+      return result;
+    } catch (error) {
+      await editPlans.delete(id).catch(() => undefined);
+      throw error;
+    } finally { projectLocks.delete(id); }
+  });
   ipcMain.handle('composition:resume-last', async () => {
     const projectId = settings.get('lastProjectId');
     if (!projectId) return null;
@@ -1729,14 +1767,23 @@ if (cliMode) {
       if (!['resolved', 'complete'].includes(plan.status)) throw new Error('请先生成预览');
       const input = z.object({
         templateId: PackagingTemplateIdSchema,
+        aspectRatio: AspectRatioSchema.optional(),
         captionStyle: CaptionStyleSchema.optional(),
         captionPosition: CaptionPositionSchema.optional(),
         captionSize: CaptionSizeSchema.optional(),
         fontId: VideoFontIdSchema.optional()
       }).strict().parse(value);
       const target = resolvePackagingTemplate(input.templateId);
+      const aspect = input.aspectRatio;
+      if (aspect && !id.startsWith('demo-')) throw new Error('仅内置示例支持直接更改画幅');
       let candidate = EditPlanSchema.parse({
         ...plan,
+        ...(aspect ? {
+          canvas: { ...plan.canvas, ...CANVASES[aspect] },
+          scenes: plan.scenes.map(scene => ({ ...scene, visual: { ...scene.visual,
+            intent: { ...scene.visual.intent, orientation: orientationFor(aspect) }
+          } }))
+        } : {}),
         status: 'resolved',
         revision: plan.revision + 1,
         updatedAt: new Date().toISOString(),
@@ -1950,7 +1997,7 @@ if (cliMode) {
   deferOnlineTagRefresh();
   if (modelDownloader) {
     const automated = Boolean(process.env.VOXWEAVE_COMPOSITION_SMOKE_RESULT || process.env.VOXWEAVE_SMOKE_TEST === '1');
-    if (automated) {
+    if (automated && process.env.VOXWEAVE_DEMO_SMOKE !== '1') {
       void modelDownloader.start();
     } else {
       void modelDownloader.inspect().then(ready => {

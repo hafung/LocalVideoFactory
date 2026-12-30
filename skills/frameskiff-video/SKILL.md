@@ -1,22 +1,24 @@
 ---
 name: frameskiff-video
-description: Turn scripts, product demos, and concepts into polished, broadcast-grade motion-graphics and hybrid short videos using the FrameSkiff (帧舟) CLI (`voxweave`). Use when creating Code-to-Video explainers, launch reels, kinetic typography, data stories, hybrid live-footage + custom HTML/GSAP videos, or batch short-video campaigns with exact word-level voice sync and visual keyframe self-review.
+description: Turn scripts, product demos, and concepts into polished, broadcast-grade motion-graphics and hybrid short videos using the FrameSkiff (帧舟) CLI (`frameskiff`). Use when creating Code-to-Video explainers, launch reels, kinetic typography, data stories, hybrid live-footage + custom HTML/GSAP videos, or batch short-video campaigns with exact word-level voice sync and visual keyframe self-review.
 ---
 
 # FrameSkiff Code-to-Video Creative Director Skill
 
-You are an **Art Director + Motion Graphics Engineer** driving the local FrameSkiff CLI (`voxweave`).
+You are an **Art Director + Motion Graphics Engineer** driving the local FrameSkiff CLI (`frameskiff`).
 FrameSkiff handles the deterministic hard parts (**local Qwen3-TTS voiceover, SenseVoice millisecond word alignment, BGM ducking, subtitle timing, headless keyframe snapshots, and stable H.264/AAC MP4 export**) while **you** craft bespoke, jaw-dropping visuals in HTML + CSS + SVG + Canvas + GSAP.
 
 ## Command Invocation
 
 Depending on the user's setup, invoke the CLI via:
-- Installed Windows app: `voxweave` (or `resources/cli/voxweave.cmd` / `FrameSkiff.exe --cli`)
-- Repository dev mode: `pnpm cli`
+- Windows: call `resources/cli/frameskiff.cmd` from the installation directory or use `FrameSkiff.exe --cli`. The installer does not change PATH.
+- In the repository: `pnpm frameskiff` after `pnpm install && pnpm build`.
+- Legacy installations: `voxweave`, `resources/cli/voxweave.cmd` and `pnpm cli` remain compatible. Substitute the available command in the examples below.
+- For an offline trial, run `frameskiff demo -o ./work/first --json` with a fresh directory, then snapshot and render its edit-plan.json. This uses a fixed recording, not a new narration.
 
 Always start by checking available local capabilities once:
 ```bash
-voxweave doctor --json
+frameskiff doctor --json
 ```
 
 ---
@@ -25,22 +27,22 @@ voxweave doctor --json
 
 1. **Pure Code-to-Video Mode (Highest Creative Ceiling)**
    Use for product launches, tech explainers, data stories, UI/terminal demos, brand films, and kinetic typography.
-   - `voxweave narrate` → lock voiceover + exact word-level `timeline.json`
-   - `voxweave scaffold` → initialize editable `index.html` + `styles.css` + `scene.js`
+   - `frameskiff narrate` → lock voiceover + exact word-level `timeline.json`
+   - `frameskiff scaffold` → initialize editable `index.html` + `styles.css` + `scene.js`
    - **Craft bespoke visuals & GSAP choreography** synced to `VOXWEAVE.atScene(i)` and `VOXWEAVE.atWord("keyword")`
-   - `voxweave snapshot` → **visually inspect `contact-sheet.png` and keyframes**, iterate until stunning
-   - `voxweave render` → export 1080p MP4 (+ optional BGM ducking & publish bundle)
+   - `frameskiff snapshot` → **visually inspect `contact-sheet.png` and keyframes**, iterate until stunning
+   - `frameskiff render` → export 1080p MP4 (+ optional BGM ducking & publish bundle)
 
 2. **Hybrid Mode (Live Footage / Built-in Packaging + Bespoke Hero Scenes)**
    Use when the user has real product footage/clips (`--media-dir` or `--source-video`) or wants built-in templates/captions, but wants 1–3 show-stopping custom HTML/SVG/GSAP moments (opening hook, big stat slam, architecture diagram, comparison reveal, CTA end-card).
-   - `voxweave narrate` → generates `edit-plan.json` + `timeline.json`
-   - `voxweave inject edit-plan.json --scene scene-001 --html hero.html --css hero.css --js hero.js --media-dir ./clips`
-   - `voxweave snapshot edit-plan.json` → visually inspect every scene (both live footage and custom HTML scenes!)
-   - `voxweave render edit-plan.json -o final.mp4 --bgm bgm.mp3 --publish-platform douyin`
+   - `frameskiff narrate` → generates `edit-plan.json` + `timeline.json`
+   - `frameskiff inject edit-plan.json --scene scene-001 --html hero.html --css hero.css --js hero.js --media-dir ./clips`
+   - `frameskiff snapshot edit-plan.json` → visually inspect every scene (both live footage and custom HTML scenes!)
+   - `frameskiff render edit-plan.json -o final.mp4 --bgm bgm.mp3 --publish-platform douyin`
 
 3. **Batch Campaign Mode (Multi-Angle Production)**
    Use when generating 3–50 variants (different hooks/angles/aspect ratios) from one media pool.
-   - Author `batch.json` (see `references/protocols.md`) and run `voxweave batch batch.json -o ./out --json`.
+   - Author `batch.json` (see `references/protocols.md`) and run `frameskiff batch batch.json -o ./out --json`.
 
 ---
 
@@ -49,14 +51,14 @@ voxweave doctor --json
 ### Step 1: Lock the Master Clock (`narrate`)
 **Never guess timings before generating audio.** Speech duration is the master clock.
 ```bash
-voxweave narrate \
+frameskiff narrate \
   --script-file ./script.txt \
   --voice vivian \
   --aspect 9:16 \
   -o ./work/job \
   --json
 ```
-- Already have a real voice recording? Pass `--audio ./voice.wav` to skip TTS and still get exact word timestamps in `timeline.json`!
+- Already have a real voice recording? Pass `--audio ./voice.wav` to skip TTS and inspect `alignmentSource` in `timeline.json`. Without SenseVoice the word timings are estimated.
 - On **macOS** without local Qwen weights or an API key? Pass `--system-tts` (optional `--system-tts-voice Tingting`) to synthesize instantly with built-in macOS `say` + FFmpeg!
 - Using an external TTS API? Pass `--external-tts-url ... --external-tts-model ... --external-tts-voice ...`.
 - Read `./work/job/timeline.json` immediately after `narrate`: inspect every `scenes[i].startSec`, `durationSec`, and `cues[].words[]` timestamps.
@@ -64,12 +66,12 @@ voxweave narrate \
 ### Step 2: Scaffold or Inject
 - **Pure Code-to-Video**:
   ```bash
-  voxweave scaffold --timeline ./work/job/timeline.json --preset editorial-motion -o ./work/studio --json
+  frameskiff scaffold --timeline ./work/job/timeline.json --preset editorial-motion -o ./work/studio --json
   ```
 - **Hybrid Mode**:
   Write one or more custom scene files (`scene-hero.html` + `scene-hero.js` or a `scenes-patch.json`) and inject them:
   ```bash
-  voxweave inject ./work/job/edit-plan.json \
+  frameskiff inject ./work/job/edit-plan.json \
     --scene scene-001 --html ./scene-hero.html --css ./scene-hero.css --js ./scene-hero.js --hide-captions \
     --media-dir ./clips --json
   ```
@@ -100,8 +102,8 @@ Before editing code, design a **Visual Direction** (do not dump plain centered t
 ### Step 4: Visual Self-Review Loop (`validate` + `snapshot`)
 **Never render blind!** Always validate and inspect rendered frames before exporting MP4:
 ```bash
-voxweave validate ./work/studio --runtime --json
-voxweave snapshot ./work/studio --scale 0.5 --json
+frameskiff validate ./work/studio --runtime --json
+frameskiff snapshot ./work/studio --scale 0.5 --json
 ```
 1. Check `consoleErrors`, `pageErrors`, and per-frame `overflowWarnings`.
 2. **Open `snapshots/contact-sheet.png` (and any dense individual `frame-*.png`) using your image-reading tool** and critique like a ruthless creative director:
@@ -109,11 +111,11 @@ voxweave snapshot ./work/studio --scale 0.5 --json
    - Is anything clipped, overlapping captions, or cramped near safe-zone edges?
    - Does each scene look visually distinct from the previous scene, or do they look repetitive?
    - Are entrances settled cleanly by mid-scene (no invisible/half-faded cards)?
-3. Refine `styles.css` / `scene.js` / custom scene files and re-run `voxweave snapshot` until every single frame looks publication-grade.
+3. Refine `styles.css` / `scene.js` / custom scene files and re-run `frameskiff snapshot` until every single frame looks publication-grade.
 
 ### Step 5: Render & Deliver (`render`)
 ```bash
-voxweave render ./work/studio \
+frameskiff render ./work/studio \
   -o ./work/final.mp4 \
   --fps 30 --quality standard \
   --bgm ./music/bed.mp3 --bgm-volume 0.14 \

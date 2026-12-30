@@ -59,6 +59,8 @@ const required = [
   'ffmpeg/ffprobe.exe',
   'ffmpeg/LICENSE.txt',
   'ffmpeg/manifest.json',
+  'demo/narration.wav',
+  'cli/frameskiff.cmd',
   'cli/voxweave.cmd'
 ];
 

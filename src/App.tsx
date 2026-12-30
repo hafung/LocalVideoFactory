@@ -38,6 +38,7 @@ import type { ModelDownloadMirror, ModelSetupStatus, ModelStorageInfo, OptionalM
 import type { PublishDraft } from '../shared/publishing';
 
 const api = () => window.voxweave;
+const starterScript = '产品很好，却一直卖不出去？问题也许不在产品，而在表达。让帧舟把文案、旁白和画面编成一条完整视频。';
 function captionAnnotation(cue: CaptionCue): string {
   if (cue.manualGrouping) return cue.manualGrouping;
   const boundaries = new Set(cue.highlightUnits?.slice(1).map(unit => unit.startChar));
@@ -101,7 +102,10 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   assets: MediaAsset[]; assetGroups?: AssetGroup[]; refreshAssets: () => Promise<void>;
   fonts?: VideoFontItem[]; refreshFonts?: () => Promise<void>;
 }) {
-  const [script, setScript] = useState('产品很好，却一直卖不出去？问题也许不在产品，而在表达。让帧舟把文案、旁白和画面编成一条完整视频。');
+  const [script, setScript] = useState(starterScript);
+  const [resuming, setResuming] = useState(true);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState('');
   const [voiceId, setVoiceId] = useState('vivian');
   const [clonedVoices, setClonedVoices] = useState<VoiceProfile[]>([]);
   const [cloneOpen, setCloneOpen] = useState(false);
@@ -336,7 +340,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
   useEffect(() => {
     const desktop = api();
-    if (!desktop) return;
+    if (!desktop) { setResuming(false); return; }
     let receivedCompositionProgress = false;
     void desktop.getStatus().then(result => {
       setStatus(result); setEnginePath(result.enginePath ?? ''); setModelDir(result.modelDir ?? '');
@@ -344,23 +348,11 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     void refreshModelSettings().catch(() => undefined);
     void desktop.listVoices().then(setClonedVoices);
     void desktop.listCreationPresets?.().then(setCreationPresets).catch(() => undefined);
+    let mounted = true;
     void desktop.resumeLastProject().then(last => {
-      if (!last || receivedCompositionProgress) return;
-      setPlan(last.plan); setProjectId(last.plan.id); setScript(last.plan.input.script);
-      setAspectRatio(`${last.plan.canvas.width === last.plan.canvas.height ? '1:1' : last.plan.canvas.width > last.plan.canvas.height ? '16:9' : '9:16'}`);
-      setTemplateId(resolvePackagingTemplate(last.plan.template.id, last.plan.template.captionStyle).id);
-      setCaptionStyle(last.plan.template.captionStyle);
-      setCaptionHighlight(last.plan.template.captionHighlight ?? 'word');
-      setCaptionPosition(last.plan.template.captionPosition ?? 'bottom');
-      setCaptionSize(last.plan.template.captionSize ?? 'standard');
-      setFontId(last.plan.template.fontId ?? 'default');
-      setSourceVideoPath(last.plan.input.sourceVideoPath); setVoiceId(last.plan.narration.voiceId);
-      if (last.plan.input.mediaSourcePolicy) setMediaSourcePolicy(last.plan.input.mediaSourcePolicy);
-      setAssetGroupId(last.plan.input.assetGroupId ?? '');
-      setAssetGroupMode(last.plan.input.assetGroupMode ?? 'prefer');
-      if (last.preview) setPreview(last.preview);
-    }).catch(() => undefined);
-    return desktop.onCompositionProgress(event => {
+      if (mounted && last && !receivedCompositionProgress) applyLoadedProject(last);
+    }).catch(() => undefined).finally(() => { if (mounted) setResuming(false); });
+    const unsubscribe = desktop.onCompositionProgress(event => {
       receivedCompositionProgress = true;
       if (jobRef.current && event.jobId !== jobRef.current) return;
       setProgress(event);
@@ -371,11 +363,12 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         jobRef.current = undefined; setJobId(undefined);
       }
     });
+    return () => { mounted = false; unsubscribe(); };
   }, []);
 
   const estimatedSeconds = useMemo(() => estimateDuration(script), [script]);
   // Only heavy blocking jobs lock all three columns; lightweight template/caption/audio updates serialize silently without dimming the UI.
-  const working = Boolean(jobId) || exportPending || Boolean(exportJob) || generatePending;
+  const working = demoBusy || Boolean(jobId) || exportPending || Boolean(exportJob) || generatePending;
   const activeTemplate = resolvePackagingTemplate(templateId, captionStyle);
   const planTemplateId = plan ? resolvePackagingTemplate(plan.template.id, plan.template.captionStyle).id : undefined;
   const usingExternalTts = Boolean(externalTts?.enabled);
@@ -385,7 +378,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const modelsBlocked = modelsPending && !usingExternalTts;
   const modelSetupLabel = modelSetup?.state === 'error' ? '模型准备失败' : modelSetup?.state === 'setup' ? '待下载基础模型' : '正在准备模型';
   const showSetup = modelsPending && !usingExternalTts && !dialog && !candidateSceneId && !cloneOpen &&
-    (setupRequested || (active && !setupDismissed && (modelSetup.state !== 'checking' || modelSetup.activity === 'importing')));
+    (setupRequested || (active && !resuming && !plan && !setupDismissed && (modelSetup.state !== 'checking' || modelSetup.activity === 'importing')));
   useEffect(() => {
     if (showSetup && !modelStorage) void api()?.modelStorageInfo?.().then(setModelStorage).catch(() => undefined);
   }, [showSetup, modelStorage]);
@@ -398,7 +391,10 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   const audioDirty = !!plan && (bgmAsset !== (plan.bgm.enabled ? plan.bgm.assetId ?? '' : '') || bgmVolume !== plan.bgm.volume || bgmDucking !== plan.bgm.ducking ||
     narrationVolume !== plan.audio.narrationVolume || originalEnabled !== plan.audio.originalEnabled ||
     originalVolume !== plan.audio.originalVolume || originalDucking !== plan.audio.originalDucking);
+  const isDemo = plan?.id.startsWith('demo-') ?? false;
+  const aspectDirty = !!plan && aspectRatio !== (plan.canvas.width === plan.canvas.height ? '1:1' : plan.canvas.width > plan.canvas.height ? '16:9' : '9:16');
   const templateDirty = !!plan && (
+    (isDemo && aspectDirty) ||
     templateId !== planTemplateId ||
     captionStyle !== plan.template.captionStyle ||
     captionPosition !== (plan.template.captionPosition ?? 'bottom') ||
@@ -407,9 +403,12 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   );
   const contentDirty = !plan || script.trim() !== plan.input.script ||
     voiceId !== plan.narration.voiceId || sourceVideoPath !== plan.input.sourceVideoPath ||
-    aspectRatio !== (plan.canvas.width === plan.canvas.height ? '1:1' : plan.canvas.width > plan.canvas.height ? '16:9' : '9:16');
+    (!isDemo && aspectDirty);
   const compositionDirty = contentDirty || captionHighlight !== (plan?.template.captionHighlight ?? 'word') || mediaPolicyDirty;
   const needsGeneration = compositionDirty || audioDirty || templateDirty || !preview;
+  const canRefresh = !!plan && !!preview && !contentDirty && !mediaPolicyDirty && needsGeneration;
+  const canOpenDemo = !!api()?.openDemoProject && !resuming && !working && !projectsBusy && !cacheBusy &&
+    !templateBusy && !captionBusy && !bgmBusy && !replacingScene && !storageBusy && !modelImportPending;
   const moreSummary = [
     activeTemplate.name,
     selectedGroup ? `素材组: ${selectedGroup.name}` : '',
@@ -465,12 +464,13 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       setProgress({ jobId: 'browser', phase: 'error', progress: 0, message: '请在帧舟桌面应用中运行。', recoverable: true });
       return;
     }
-    if (modelsBlocked) return;
-    if (plan && preview && !compositionDirty && (audioDirty || templateDirty)) {
+    if (canRefresh && plan) {
+      if (captionHighlight !== (plan.template.captionHighlight ?? 'word')) await applyCaptions();
       if (audioDirty) await applyAudio();
       if (templateDirty) await applyTemplate(templateId, captionStyle, captionPosition, captionSize, fontId);
       return;
     }
+    if (modelsBlocked) { setSetupRequested(true); return; }
     if (!usingExternalTts && status.state === 'missing') { openDialog('settings'); return; }
     setGeneratePending(true);
     setPreviewError(undefined);
@@ -525,6 +525,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
       await enqueuePreviewMutation(async () => {
         const result = await api()!.updateTemplate(targetPlanId, {
           templateId: next.id,
+          ...(isDemo && aspectDirty ? { aspectRatio } : {}),
           captionStyle: chosenCaption,
           captionPosition: nextCaptionPosition,
           captionSize: nextCaptionSize,
@@ -809,6 +810,23 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
     setExportProgress(undefined);
   }
 
+  async function openDemo() {
+    const desktop = api();
+    if (!desktop || !canOpenDemo) return;
+    const unsaved = plan ? needsGeneration : (script.trim() && script !== starterScript) || sourceVideoPath;
+    if (unsaved && !window.confirm('打开示例会替换当前未保存的输入。继续吗？')) return;
+    setDemoBusy(true);
+    setDemoError('');
+    try {
+      const loaded = await desktop.openDemoProject();
+      applyLoadedProject(loaded);
+      closeSetup();
+      openDialog();
+    } catch (error) {
+      setDemoError(error instanceof Error ? error.message : String(error));
+    } finally { setDemoBusy(false); }
+  }
+
   async function openHistoryProject(id: string) {
     if (!api()?.openProject) return;
     setProjectsBusy(true); setProjectsError('');
@@ -1084,7 +1102,16 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
   }
 
   return <div className="app-shell">
-    {modelsBlocked && <section className="model-setup" aria-label="准备创作模型">
+    {isDemo && <section className="model-setup demo-hint" aria-label="示例工程">
+      <b>示例工程</b>
+      <span>{modelsBlocked && contentDirty ? '文案、音色或原片已更改。恢复示例内容可继续免模型编辑，重新配音需准备模型或接入外部 TTS。'
+        : '试试切换包装模板、编辑图文，再导出 MP4。示例使用预录旁白。'}</span>
+      {modelsBlocked && contentDirty && plan && <button className="text-action" disabled={working} onClick={() => {
+        setScript(plan.input.script); setVoiceId(plan.narration.voiceId); setSourceVideoPath(plan.input.sourceVideoPath);
+      }}>恢复示例内容</button>}
+      <button className="text-action" disabled={working} onClick={() => openDialog('projects')}>历史工程</button>
+    </section>}
+    {modelsBlocked && !isDemo && <section className="model-setup" aria-label="准备创作模型">
       <span>{modelSetup.state === 'error' ? '配音和字幕准备失败'
         : modelSetup.state === 'setup' ? '尚未下载基础模型，请先选择保存位置与国内下载源，或在创作设置接入外部本地 TTS。'
         : '正在准备配音和字幕，你可以先写文案。'}</span>
@@ -1334,7 +1361,7 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
 
         <div className="primary-row">
           {jobId && <button className="cancel-button" onClick={() => api()?.cancelComposition(jobId)}><Square size={14} fill="currentColor"/> 取消生成</button>}
-          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || modelsBlocked || !script.trim()} onClick={() => void generate()}><WandSparkles size={18}/>{modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
+          <button className={`generate-button ${needsGeneration ? 'needs-generation' : 'up-to-date'}`} disabled={working || !script.trim() || (isDemo && !needsGeneration)} onClick={() => void generate()}><WandSparkles size={18}/>{demoBusy ? '正在打开示例…' : canRefresh ? '更新预览' : isDemo && !needsGeneration ? '示例已就绪' : modelsBlocked ? modelSetupLabel : jobId || generatePending ? '正在自动成片…' : exportJob || exportPending ? '正在导出…' : progress?.phase === 'error' || progress?.phase === 'cancelled' ? '重新生成' : '生成视频'}</button>
         </div>
       </section>
 
@@ -1350,8 +1377,13 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
               onReady={() => setPreviewError(undefined)}
               onError={setPreviewError}
             />
-            : <div className="empty-preview"><span><Film size={29}/></span><h3>{working ? '正在编织画面' : '等待第一条成片'}</h3><p>{working ? '旁白生成后，画面与字幕会出现在这里。' : '输入文案即可开始；不添加素材也会自动配画面。'}</p></div>}
+            : <div className="empty-preview"><span><Film size={29}/></span><h3>{working ? '正在编织画面' : '等待第一条成片'}</h3><p>{working ? '旁白生成后，画面与字幕会出现在这里。' : '输入文案即可开始；不添加素材也会自动配画面。'}</p>
+              {!plan && api()?.openDemoProject && <button className="demo-open" disabled={!canOpenDemo} onClick={() => void openDemo()}>
+                <Play size={14}/> {demoBusy ? '正在打开…' : '体验免模型示例'}
+              </button>}
+            </div>}
         </div>
+        {demoError && !showSetup && !projectsOpen && <p role="alert" className="field-error">{demoError}</p>}
         {previewError && <div className="preview-error" role="alert"><span>{previewError}</span><button onClick={() => setPreview(value => value ? { ...value, entryUrl: `${value.entryUrl}?retry=${Date.now()}` } : value)}><RefreshCw size={14}/> 重试加载</button></div>}
 
         {progress && <div className={`job-status ${progress.phase}`} role="status" aria-live="polite">
@@ -1508,11 +1540,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
           <button type="button" className="modal-primary" disabled={working || projectsBusy} onClick={() => void startNewProject()}>
             <Plus size={14}/> 新建空白工程
           </button>
+          <button type="button" className="secondary-button" disabled={!canOpenDemo} onClick={() => void openDemo()}>
+            <Play size={14}/> {demoBusy ? '正在打开…' : '打开免模型示例'}
+          </button>
           {projectsList.length > 0 && !confirmClearHistory && <button type="button" className="secondary-button" disabled={working || projectsBusy || cacheBusy}
             onClick={() => setConfirmClearHistory(true)}>
             <Trash2 size={14}/> 清空全部历史
           </button>}
         </div>
+        {demoError && <p role="alert" className="field-error">{demoError}</p>}
         {confirmClearHistory && <div className="projects-confirm">
           <span>清空全部 {projectsList.length} 个历史工程与渲染缓存？本地素材库与已导出成品不受影响。</span>
           <div>
@@ -1549,8 +1585,15 @@ export function App({ active, dialog, openDialog, assets, assetGroups = [], refr
         useBgm={active && plan && preview && !working ? asset => { setBgmAsset(asset.id); openDialog(); } : undefined}/>
     </Modal>}
 
-    {showSetup && <Modal title="准备配音和字幕" subtitle="基础模型约占 4.8 GB，支持自定义存储盘符、国内镜像与断点续传。" close={closeSetup} className="creation-settings setup-modal" workspace>
+    {showSetup && <Modal title={modelSetup.state === 'setup' && !plan ? '欢迎使用帧舟' : '准备配音和字幕'} subtitle="本地配音和字幕模型约 4.8 GB，可选择存储位置和下载源。" close={closeSetup} closeDisabled={demoBusy} className="creation-settings setup-modal" workspace>
       <div className="settings-form">
+        {!plan && api()?.openDemoProject && <div className="demo-invite">
+          <div><b>先试剪一条 15 秒短片</b><small>自带旁白和字幕，可改图文、换模板、导出 MP4。</small></div>
+          <button type="button" className="demo-open" disabled={!canOpenDemo} onClick={() => void openDemo()}>
+            <Play size={14}/> {demoBusy ? '正在打开…' : '免下载体验'}
+          </button>
+        </div>}
+        {demoError && <p className="field-error" role="alert">{demoError}</p>}
         <ModelProgress status={modelSetup}/>
         {modelStorage && <div className="storage-card">
           <div className="storage-row">

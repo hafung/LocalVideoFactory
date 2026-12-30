@@ -1,6 +1,6 @@
 # FrameSkiff CLI Protocols Reference
 
-## 1. `timeline.json` (Output of `voxweave narrate`)
+## 1. `timeline.json` (Output of `frameskiff narrate`)
 ```json
 {
   "schemaVersion": 1,
@@ -94,7 +94,7 @@ Create `./my-pack/template.json` (+ optional `style.css`):
 }
 ```
 
-## 4. Batch Manifest (`voxweave batch batch.json -o ./batch-out`)
+## 4. Batch Manifest (`frameskiff batch batch.json -o ./batch-out`)
 ```json
 {
   "schemaVersion": 1,

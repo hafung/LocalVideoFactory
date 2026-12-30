@@ -46,10 +46,10 @@ tl.fromTo(root.querySelectorAll('.connector'),
 ## 4. Terminal / Code Block Line-by-Line Reveal
 ```html
 <div class="terminal">
-  <div class="term-bar"><i></i><i></i><i></i><span>voxweave-cli</span></div>
-  <pre class="term-line">$ voxweave narrate --script-file script.txt -o ./job</pre>
+  <div class="term-bar"><i></i><i></i><i></i><span>frameskiff-cli</span></div>
+  <pre class="term-line">$ frameskiff narrate --script-file script.txt -o ./job</pre>
   <pre class="term-line accent">✓ timeline.json (18.4s · 42 aligned words)</pre>
-  <pre class="term-line">$ voxweave snapshot ./studio --json</pre>
+  <pre class="term-line">$ frameskiff snapshot ./studio --json</pre>
   <pre class="term-line accent">✓ contact-sheet.png ready for visual audit</pre>
 </div>
 ```
@@ -60,12 +60,12 @@ tl.fromTo(root.querySelectorAll('.term-line'),
 ```
 
 ## 5. Hybrid Mode Custom Scene (`customHtml.script`)
-In Hybrid Mode (`voxweave inject`), your script runs inside `function(tl, root, scene, gsap)`:
+In Hybrid Mode (`frameskiff inject`), your script runs inside `function(tl, root, scene, gsap)`:
 - `tl` starts at `0` and spans `scene.durationSec` (already mounted on `window.__timelines["voxweave-custom"]` at `scene.startSec`).
 - `root` is your scene's `<section>` container.
 - `scene.cues` contains `localStartSec`, `localEndSec`, and `words[].localStartSec`!
 ```js
-// Example hero.js for `voxweave inject edit-plan.json --scene scene-001 --html hero.html --js hero.js`
+// Example hero.js for `frameskiff inject edit-plan.json --scene scene-001 --html hero.html --js hero.js`
 const findLocalWord = (kw) => {
   for (const cue of scene.cues || []) {
     for (const w of cue.words || []) {

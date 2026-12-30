@@ -1,0 +1,2103 @@
+{
+  "schemaVersion": 1,
+  "projectId": "d8e14a8a-adff-4ee5-b30a-58da47159578",
+  "createdAt": "2026-12-27T03:13:42.033Z",
+  "script": "让 AI 写代码做视频，为什么总是音画错位还狂烧 Token？\n帧舟把本地配音、毫秒级词轨和稳定导出封装成 CLI，直省九成 Token。\n只需要四行命令：先锁时间轴，再自由写 GSAP 动效，自动截接触表看图审片，一键出片。\n全流程本地 CPU 运行，零显卡门槛，还能和实拍素材混合编排。\n你现在看到的这条片，就是 AI Agent 调用帧舟全本地生成的。帧舟，开源免费。",
+  "voiceId": "vivian",
+  "language": "Chinese",
+  "alignmentSource": "sensevoice",
+  "audioPath": "./assets/narration.wav",
+  "durationMs": 22000,
+  "durationSec": 22,
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "scenes": [
+    {
+      "id": "scene-001",
+      "index": 0,
+      "script": "让 AI 写代码做视频，为什么总是音画错位还狂烧 Token？",
+      "startMs": 0,
+      "endMs": 3320,
+      "startSec": 0,
+      "endSec": 3.32,
+      "durationMs": 3320,
+      "durationSec": 3.32,
+      "keywords": [
+        "Token",
+        "音画",
+        "错位",
+        "视频",
+        "代码"
+      ],
+      "visualType": "kinetic-text",
+      "cues": [
+        {
+          "id": "scene-001-0",
+          "sceneId": "scene-001",
+          "text": "让 AI 写代码做视频",
+          "words": [
+            {
+              "text": "让",
+              "startMs": 39,
+              "endMs": 197,
+              "startSec": 0.039,
+              "endSec": 0.197,
+              "source": "aligned"
+            },
+            {
+              "text": "AI",
+              "startMs": 197,
+              "endMs": 433,
+              "startSec": 0.197,
+              "endSec": 0.433,
+              "source": "aligned"
+            },
+            {
+              "text": "写",
+              "startMs": 433,
+              "endMs": 551,
+              "startSec": 0.433,
+              "endSec": 0.551,
+              "source": "aligned"
+            },
+            {
+              "text": "代码",
+              "startMs": 551,
+              "endMs": 748,
+              "startSec": 0.551,
+              "endSec": 0.748,
+              "source": "aligned"
+            },
+            {
+              "text": "做",
+              "startMs": 748,
+              "endMs": 906,
+              "startSec": 0.748,
+              "endSec": 0.906,
+              "source": "aligned"
+            },
+            {
+              "text": "视频",
+              "startMs": 906,
+              "endMs": 1181,
+              "startSec": 0.906,
+              "endSec": 1.181,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 39,
+          "endMs": 1306,
+          "startSec": 0.039,
+          "endSec": 1.306
+        },
+        {
+          "id": "scene-001-1",
+          "sceneId": "scene-001",
+          "text": "为什么总是音画错位",
+          "words": [
+            {
+              "text": "为什么",
+              "startMs": 1333,
+              "endMs": 1652,
+              "startSec": 1.333,
+              "endSec": 1.652,
+              "source": "aligned"
+            },
+            {
+              "text": "总是",
+              "startMs": 1652,
+              "endMs": 1892,
+              "startSec": 1.652,
+              "endSec": 1.892,
+              "source": "aligned"
+            },
+            {
+              "text": "音画",
+              "startMs": 1892,
+              "endMs": 2131,
+              "startSec": 1.892,
+              "endSec": 2.131,
+              "source": "estimated"
+            },
+            {
+              "text": "错位",
+              "startMs": 2131,
+              "endMs": 2370,
+              "startSec": 2.131,
+              "endSec": 2.37,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 1333,
+          "endMs": 2405,
+          "startSec": 1.333,
+          "endSec": 2.405
+        },
+        {
+          "id": "scene-001-2",
+          "sceneId": "scene-001",
+          "text": "还狂烧 Token？",
+          "words": [
+            {
+              "text": "还",
+              "startMs": 2410,
+              "endMs": 2570,
+              "startSec": 2.41,
+              "endSec": 2.57,
+              "source": "aligned"
+            },
+            {
+              "text": "狂烧",
+              "startMs": 2570,
+              "endMs": 2849,
+              "startSec": 2.57,
+              "endSec": 2.849,
+              "source": "aligned"
+            },
+            {
+              "text": "Token",
+              "startMs": 2849,
+              "endMs": 3320,
+              "startSec": 2.849,
+              "endSec": 3.32,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 2410,
+          "endMs": 3310,
+          "startSec": 2.41,
+          "endSec": 3.31
+        }
+      ]
+    },
+    {
+      "id": "scene-002",
+      "index": 1,
+      "script": "帧舟把本地配音、毫秒级词轨和稳定导出封装成 CLI，直省九成 Token。",
+      "startMs": 3320,
+      "endMs": 7750,
+      "startSec": 3.32,
+      "endSec": 7.75,
+      "durationMs": 4430,
+      "durationSec": 4.43,
+      "keywords": [
+        "CLI",
+        "Token",
+        "毫秒",
+        "配音",
+        "封装"
+      ],
+      "visualType": "kinetic-text",
+      "cues": [
+        {
+          "id": "scene-002-0",
+          "sceneId": "scene-002",
+          "text": "帧舟把本地配音",
+          "words": [
+            {
+              "text": "帧",
+              "startMs": 3320,
+              "endMs": 3476,
+              "startSec": 3.32,
+              "endSec": 3.476,
+              "source": "estimated"
+            },
+            {
+              "text": "舟",
+              "startMs": 3476,
+              "endMs": 3632,
+              "startSec": 3.476,
+              "endSec": 3.632,
+              "source": "estimated"
+            },
+            {
+              "text": "把",
+              "startMs": 3632,
+              "endMs": 3711,
+              "startSec": 3.632,
+              "endSec": 3.711,
+              "source": "aligned"
+            },
+            {
+              "text": "本地",
+              "startMs": 3711,
+              "endMs": 3984,
+              "startSec": 3.711,
+              "endSec": 3.984,
+              "source": "aligned"
+            },
+            {
+              "text": "配音",
+              "startMs": 3984,
+              "endMs": 4415,
+              "startSec": 3.984,
+              "endSec": 4.415,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 3320,
+          "endMs": 4410,
+          "startSec": 3.32,
+          "endSec": 4.41
+        },
+        {
+          "id": "scene-002-1",
+          "sceneId": "scene-002",
+          "text": "毫秒级词轨和稳定导出",
+          "words": [
+            {
+              "text": "毫秒",
+              "startMs": 4415,
+              "endMs": 4652,
+              "startSec": 4.415,
+              "endSec": 4.652,
+              "source": "aligned"
+            },
+            {
+              "text": "级",
+              "startMs": 4652,
+              "endMs": 4809,
+              "startSec": 4.652,
+              "endSec": 4.809,
+              "source": "aligned"
+            },
+            {
+              "text": "词轨",
+              "startMs": 4809,
+              "endMs": 5045,
+              "startSec": 4.809,
+              "endSec": 5.045,
+              "source": "aligned"
+            },
+            {
+              "text": "和",
+              "startMs": 5045,
+              "endMs": 5163,
+              "startSec": 5.045,
+              "endSec": 5.163,
+              "source": "aligned"
+            },
+            {
+              "text": "稳定",
+              "startMs": 5163,
+              "endMs": 5439,
+              "startSec": 5.163,
+              "endSec": 5.439,
+              "source": "aligned"
+            },
+            {
+              "text": "导出",
+              "startMs": 5439,
+              "endMs": 5793,
+              "startSec": 5.439,
+              "endSec": 5.793,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 4415,
+          "endMs": 5788,
+          "startSec": 4.415,
+          "endSec": 5.788
+        },
+        {
+          "id": "scene-002-2",
+          "sceneId": "scene-002",
+          "text": "封装成 CLI",
+          "words": [
+            {
+              "text": "封装",
+              "startMs": 5793,
+              "endMs": 5990,
+              "startSec": 5.793,
+              "endSec": 5.99,
+              "source": "aligned"
+            },
+            {
+              "text": "成",
+              "startMs": 5990,
+              "endMs": 6187,
+              "startSec": 5.99,
+              "endSec": 6.187,
+              "source": "aligned"
+            },
+            {
+              "text": "CLI",
+              "startMs": 6187,
+              "endMs": 6743,
+              "startSec": 6.187,
+              "endSec": 6.743,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 5793,
+          "endMs": 6738,
+          "startSec": 5.793,
+          "endSec": 6.738
+        },
+        {
+          "id": "scene-002-3",
+          "sceneId": "scene-002",
+          "text": "直省九成 Token",
+          "words": [
+            {
+              "text": "直省",
+              "startMs": 6743,
+              "endMs": 7057,
+              "startSec": 6.743,
+              "endSec": 7.057,
+              "source": "aligned"
+            },
+            {
+              "text": "九成",
+              "startMs": 7057,
+              "endMs": 7331,
+              "startSec": 7.057,
+              "endSec": 7.331,
+              "source": "aligned"
+            },
+            {
+              "text": "Token",
+              "startMs": 7331,
+              "endMs": 7750,
+              "startSec": 7.331,
+              "endSec": 7.75,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 6743,
+          "endMs": 7740,
+          "startSec": 6.743,
+          "endSec": 7.74
+        }
+      ]
+    },
+    {
+      "id": "scene-003",
+      "index": 2,
+      "script": "只需要四行命令：先锁时间轴，再自由写 GSAP 动效，自动截接触表看图审片，一键出片。",
+      "startMs": 7750,
+      "endMs": 13250,
+      "startSec": 7.75,
+      "endSec": 13.25,
+      "durationMs": 5500,
+      "durationSec": 5.5,
+      "keywords": [
+        "时间轴",
+        "GSAP",
+        "审片",
+        "一键",
+        "四行"
+      ],
+      "visualType": "kinetic-text",
+      "cues": [
+        {
+          "id": "scene-003-0",
+          "sceneId": "scene-003",
+          "text": "只需要四行命令",
+          "words": [
+            {
+              "text": "只",
+              "startMs": 7750,
+              "endMs": 7907,
+              "startSec": 7.75,
+              "endSec": 7.907,
+              "source": "aligned"
+            },
+            {
+              "text": "需要",
+              "startMs": 7907,
+              "endMs": 8181,
+              "startSec": 7.907,
+              "endSec": 8.181,
+              "source": "aligned"
+            },
+            {
+              "text": "四行",
+              "startMs": 8181,
+              "endMs": 8455,
+              "startSec": 8.181,
+              "endSec": 8.455,
+              "source": "aligned"
+            },
+            {
+              "text": "命令",
+              "startMs": 8455,
+              "endMs": 8815,
+              "startSec": 8.455,
+              "endSec": 8.815,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 7750,
+          "endMs": 8810,
+          "startSec": 7.75,
+          "endSec": 8.81
+        },
+        {
+          "id": "scene-003-1",
+          "sceneId": "scene-003",
+          "text": "先锁时间轴",
+          "words": [
+            {
+              "text": "先锁",
+              "startMs": 8815,
+              "endMs": 9090,
+              "startSec": 8.815,
+              "endSec": 9.09,
+              "source": "estimated"
+            },
+            {
+              "text": "时间轴",
+              "startMs": 9090,
+              "endMs": 9481,
+              "startSec": 9.09,
+              "endSec": 9.481,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 8815,
+          "endMs": 9585,
+          "startSec": 8.815,
+          "endSec": 9.585
+        },
+        {
+          "id": "scene-003-2",
+          "sceneId": "scene-003",
+          "text": "再自由写 GSAP 动效",
+          "words": [
+            {
+              "text": "再",
+              "startMs": 9590,
+              "endMs": 9772,
+              "startSec": 9.59,
+              "endSec": 9.772,
+              "source": "aligned"
+            },
+            {
+              "text": "自由",
+              "startMs": 9772,
+              "endMs": 9967,
+              "startSec": 9.772,
+              "endSec": 9.967,
+              "source": "aligned"
+            },
+            {
+              "text": "写",
+              "startMs": 9967,
+              "endMs": 10162,
+              "startSec": 9.967,
+              "endSec": 10.162,
+              "source": "aligned"
+            },
+            {
+              "text": "GSAP",
+              "startMs": 10162,
+              "endMs": 10670,
+              "startSec": 10.162,
+              "endSec": 10.67,
+              "source": "aligned"
+            },
+            {
+              "text": "动效",
+              "startMs": 10670,
+              "endMs": 10904,
+              "startSec": 10.67,
+              "endSec": 10.904,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 9590,
+          "endMs": 11029,
+          "startSec": 9.59,
+          "endSec": 11.029
+        },
+        {
+          "id": "scene-003-3",
+          "sceneId": "scene-003",
+          "text": "自动截接触表",
+          "words": [
+            {
+              "text": "自动",
+              "startMs": 11043,
+              "endMs": 11317,
+              "startSec": 11.043,
+              "endSec": 11.317,
+              "source": "aligned"
+            },
+            {
+              "text": "截",
+              "startMs": 11317,
+              "endMs": 11435,
+              "startSec": 11.317,
+              "endSec": 11.435,
+              "source": "aligned"
+            },
+            {
+              "text": "接触",
+              "startMs": 11435,
+              "endMs": 11670,
+              "startSec": 11.435,
+              "endSec": 11.67,
+              "source": "estimated"
+            },
+            {
+              "text": "表",
+              "startMs": 11670,
+              "endMs": 11808,
+              "startSec": 11.67,
+              "endSec": 11.808,
+              "source": "estimated"
+            }
+          ],
+          "startMs": 11043,
+          "endMs": 11803,
+          "startSec": 11.043,
+          "endSec": 11.803
+        },
+        {
+          "id": "scene-003-4",
+          "sceneId": "scene-003",
+          "text": "看图审片",
+          "words": [
+            {
+              "text": "看",
+              "startMs": 11808,
+              "endMs": 11945,
+              "startSec": 11.808,
+              "endSec": 11.945,
+              "source": "estimated"
+            },
+            {
+              "text": "图",
+              "startMs": 11945,
+              "endMs": 12063,
+              "startSec": 11.945,
+              "endSec": 12.063,
+              "source": "aligned"
+            },
+            {
+              "text": "审片",
+              "startMs": 12063,
+              "endMs": 12477,
+              "startSec": 12.063,
+              "endSec": 12.477,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 11808,
+          "endMs": 12472,
+          "startSec": 11.808,
+          "endSec": 12.472
+        },
+        {
+          "id": "scene-003-5",
+          "sceneId": "scene-003",
+          "text": "一键出片",
+          "words": [
+            {
+              "text": "一键",
+              "startMs": 12477,
+              "endMs": 12757,
+              "startSec": 12.477,
+              "endSec": 12.757,
+              "source": "aligned"
+            },
+            {
+              "text": "出片",
+              "startMs": 12757,
+              "endMs": 13037,
+              "startSec": 12.757,
+              "endSec": 13.037,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 12477,
+          "endMs": 13162,
+          "startSec": 12.477,
+          "endSec": 13.162
+        }
+      ]
+    },
+    {
+      "id": "scene-004",
+      "index": 3,
+      "script": "全流程本地 CPU 运行，零显卡门槛，还能和实拍素材混合编排。",
+      "startMs": 13250,
+      "endMs": 17040,
+      "startSec": 13.25,
+      "endSec": 17.04,
+      "durationMs": 3790,
+      "durationSec": 3.79,
+      "keywords": [
+        "CPU",
+        "显卡",
+        "素材",
+        "编排",
+        "流程"
+      ],
+      "visualType": "kinetic-text",
+      "cues": [
+        {
+          "id": "scene-004-0",
+          "sceneId": "scene-004",
+          "text": "全流程本地 CPU 运行",
+          "words": [
+            {
+              "text": "全",
+              "startMs": 13322,
+              "endMs": 13440,
+              "startSec": 13.322,
+              "endSec": 13.44,
+              "source": "aligned"
+            },
+            {
+              "text": "流程",
+              "startMs": 13440,
+              "endMs": 13714,
+              "startSec": 13.44,
+              "endSec": 13.714,
+              "source": "aligned"
+            },
+            {
+              "text": "本地",
+              "startMs": 13714,
+              "endMs": 13950,
+              "startSec": 13.714,
+              "endSec": 13.95,
+              "source": "aligned"
+            },
+            {
+              "text": "CPU",
+              "startMs": 13950,
+              "endMs": 14303,
+              "startSec": 13.95,
+              "endSec": 14.303,
+              "source": "aligned"
+            },
+            {
+              "text": "运行",
+              "startMs": 14303,
+              "endMs": 14739,
+              "startSec": 14.303,
+              "endSec": 14.739,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 13322,
+          "endMs": 14734,
+          "startSec": 13.322,
+          "endSec": 14.734
+        },
+        {
+          "id": "scene-004-1",
+          "sceneId": "scene-004",
+          "text": "零显卡门槛",
+          "words": [
+            {
+              "text": "零",
+              "startMs": 14739,
+              "endMs": 14897,
+              "startSec": 14.739,
+              "endSec": 14.897,
+              "source": "aligned"
+            },
+            {
+              "text": "显卡",
+              "startMs": 14897,
+              "endMs": 15134,
+              "startSec": 14.897,
+              "endSec": 15.134,
+              "source": "aligned"
+            },
+            {
+              "text": "门槛",
+              "startMs": 15134,
+              "endMs": 15480,
+              "startSec": 15.134,
+              "endSec": 15.48,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 14739,
+          "endMs": 15475,
+          "startSec": 14.739,
+          "endSec": 15.475
+        },
+        {
+          "id": "scene-004-2",
+          "sceneId": "scene-004",
+          "text": "还能和实拍素材混合编排",
+          "words": [
+            {
+              "text": "还",
+              "startMs": 15480,
+              "endMs": 15598,
+              "startSec": 15.48,
+              "endSec": 15.598,
+              "source": "aligned"
+            },
+            {
+              "text": "能",
+              "startMs": 15598,
+              "endMs": 15677,
+              "startSec": 15.598,
+              "endSec": 15.677,
+              "source": "aligned"
+            },
+            {
+              "text": "和",
+              "startMs": 15677,
+              "endMs": 15834,
+              "startSec": 15.677,
+              "endSec": 15.834,
+              "source": "aligned"
+            },
+            {
+              "text": "实拍",
+              "startMs": 15834,
+              "endMs": 16110,
+              "startSec": 15.834,
+              "endSec": 16.11,
+              "source": "aligned"
+            },
+            {
+              "text": "素材",
+              "startMs": 16110,
+              "endMs": 16346,
+              "startSec": 16.11,
+              "endSec": 16.346,
+              "source": "aligned"
+            },
+            {
+              "text": "混合",
+              "startMs": 16346,
+              "endMs": 16582,
+              "startSec": 16.346,
+              "endSec": 16.582,
+              "source": "aligned"
+            },
+            {
+              "text": "编排",
+              "startMs": 16582,
+              "endMs": 16858,
+              "startSec": 16.582,
+              "endSec": 16.858,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 15480,
+          "endMs": 16983,
+          "startSec": 15.48,
+          "endSec": 16.983
+        }
+      ]
+    },
+    {
+      "id": "scene-005",
+      "index": 4,
+      "script": "你现在看到的这条片，就是 AI Agent 调用帧舟全本地生成的。帧舟，开源免费。",
+      "startMs": 17040,
+      "endMs": 22000,
+      "startSec": 17.04,
+      "endSec": 22,
+      "durationMs": 4960,
+      "durationSec": 4.96,
+      "keywords": [
+        "Agent",
+        "调用",
+        "本地",
+        "生成",
+        "看到"
+      ],
+      "visualType": "kinetic-text",
+      "cues": [
+        {
+          "id": "scene-005-0",
+          "sceneId": "scene-005",
+          "text": "你现在看到的这条片",
+          "words": [
+            {
+              "text": "你",
+              "startMs": 17040,
+              "endMs": 17171,
+              "startSec": 17.04,
+              "endSec": 17.171,
+              "source": "aligned"
+            },
+            {
+              "text": "现在",
+              "startMs": 17171,
+              "endMs": 17406,
+              "startSec": 17.171,
+              "endSec": 17.406,
+              "source": "aligned"
+            },
+            {
+              "text": "看到",
+              "startMs": 17406,
+              "endMs": 17602,
+              "startSec": 17.406,
+              "endSec": 17.602,
+              "source": "aligned"
+            },
+            {
+              "text": "的",
+              "startMs": 17602,
+              "endMs": 17719,
+              "startSec": 17.602,
+              "endSec": 17.719,
+              "source": "aligned"
+            },
+            {
+              "text": "这",
+              "startMs": 17719,
+              "endMs": 17797,
+              "startSec": 17.719,
+              "endSec": 17.797,
+              "source": "aligned"
+            },
+            {
+              "text": "条片",
+              "startMs": 17797,
+              "endMs": 18220,
+              "startSec": 17.797,
+              "endSec": 18.22,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 17040,
+          "endMs": 18215,
+          "startSec": 17.04,
+          "endSec": 18.215
+        },
+        {
+          "id": "scene-005-1",
+          "sceneId": "scene-005",
+          "text": "就是 AI Agent 调用帧舟",
+          "words": [
+            {
+              "text": "就是",
+              "startMs": 18220,
+              "endMs": 18480,
+              "startSec": 18.22,
+              "endSec": 18.48,
+              "source": "aligned"
+            },
+            {
+              "text": "AI",
+              "startMs": 18480,
+              "endMs": 18714,
+              "startSec": 18.48,
+              "endSec": 18.714,
+              "source": "aligned"
+            },
+            {
+              "text": "Agent",
+              "startMs": 18714,
+              "endMs": 19094,
+              "startSec": 18.714,
+              "endSec": 19.094,
+              "source": "estimated"
+            },
+            {
+              "text": "调用",
+              "startMs": 19094,
+              "endMs": 19299,
+              "startSec": 19.094,
+              "endSec": 19.299,
+              "source": "estimated"
+            },
+            {
+              "text": "帧",
+              "startMs": 19299,
+              "endMs": 19475,
+              "startSec": 19.299,
+              "endSec": 19.475,
+              "source": "estimated"
+            },
+            {
+              "text": "舟",
+              "startMs": 19475,
+              "endMs": 19650,
+              "startSec": 19.475,
+              "endSec": 19.65,
+              "source": "estimated"
+            }
+          ],
+          "startMs": 18220,
+          "endMs": 19645,
+          "startSec": 18.22,
+          "endSec": 19.645
+        },
+        {
+          "id": "scene-005-2",
+          "sceneId": "scene-005",
+          "text": "全本地生成的",
+          "words": [
+            {
+              "text": "全",
+              "startMs": 19650,
+              "endMs": 19806,
+              "startSec": 19.65,
+              "endSec": 19.806,
+              "source": "aligned"
+            },
+            {
+              "text": "本地",
+              "startMs": 19806,
+              "endMs": 20079,
+              "startSec": 19.806,
+              "endSec": 20.079,
+              "source": "aligned"
+            },
+            {
+              "text": "生成",
+              "startMs": 20079,
+              "endMs": 20313,
+              "startSec": 20.079,
+              "endSec": 20.313,
+              "source": "aligned"
+            },
+            {
+              "text": "的",
+              "startMs": 20313,
+              "endMs": 20414,
+              "startSec": 20.313,
+              "endSec": 20.414,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 19650,
+          "endMs": 20539,
+          "startSec": 19.65,
+          "endSec": 20.539
+        },
+        {
+          "id": "scene-005-3",
+          "sceneId": "scene-005",
+          "text": "帧舟，开源免费",
+          "words": [
+            {
+              "text": "帧",
+              "startMs": 20555,
+              "endMs": 20725,
+              "startSec": 20.555,
+              "endSec": 20.725,
+              "source": "estimated"
+            },
+            {
+              "text": "舟",
+              "startMs": 20725,
+              "endMs": 20925,
+              "startSec": 20.725,
+              "endSec": 20.925,
+              "source": "estimated"
+            },
+            {
+              "text": "开源",
+              "startMs": 21085,
+              "endMs": 21457,
+              "startSec": 21.085,
+              "endSec": 21.457,
+              "source": "aligned"
+            },
+            {
+              "text": "免费",
+              "startMs": 21457,
+              "endMs": 21763,
+              "startSec": 21.457,
+              "endSec": 21.763,
+              "source": "aligned"
+            }
+          ],
+          "startMs": 20555,
+          "endMs": 21888,
+          "startSec": 20.555,
+          "endSec": 21.888
+        }
+      ]
+    }
+  ],
+  "cues": [
+    {
+      "id": "scene-001-0",
+      "sceneId": "scene-001",
+      "text": "让 AI 写代码做视频",
+      "words": [
+        {
+          "text": "让",
+          "startMs": 39,
+          "endMs": 197,
+          "startSec": 0.039,
+          "endSec": 0.197,
+          "source": "aligned"
+        },
+        {
+          "text": "AI",
+          "startMs": 197,
+          "endMs": 433,
+          "startSec": 0.197,
+          "endSec": 0.433,
+          "source": "aligned"
+        },
+        {
+          "text": "写",
+          "startMs": 433,
+          "endMs": 551,
+          "startSec": 0.433,
+          "endSec": 0.551,
+          "source": "aligned"
+        },
+        {
+          "text": "代码",
+          "startMs": 551,
+          "endMs": 748,
+          "startSec": 0.551,
+          "endSec": 0.748,
+          "source": "aligned"
+        },
+        {
+          "text": "做",
+          "startMs": 748,
+          "endMs": 906,
+          "startSec": 0.748,
+          "endSec": 0.906,
+          "source": "aligned"
+        },
+        {
+          "text": "视频",
+          "startMs": 906,
+          "endMs": 1181,
+          "startSec": 0.906,
+          "endSec": 1.181,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 39,
+      "endMs": 1306,
+      "startSec": 0.039,
+      "endSec": 1.306
+    },
+    {
+      "id": "scene-001-1",
+      "sceneId": "scene-001",
+      "text": "为什么总是音画错位",
+      "words": [
+        {
+          "text": "为什么",
+          "startMs": 1333,
+          "endMs": 1652,
+          "startSec": 1.333,
+          "endSec": 1.652,
+          "source": "aligned"
+        },
+        {
+          "text": "总是",
+          "startMs": 1652,
+          "endMs": 1892,
+          "startSec": 1.652,
+          "endSec": 1.892,
+          "source": "aligned"
+        },
+        {
+          "text": "音画",
+          "startMs": 1892,
+          "endMs": 2131,
+          "startSec": 1.892,
+          "endSec": 2.131,
+          "source": "estimated"
+        },
+        {
+          "text": "错位",
+          "startMs": 2131,
+          "endMs": 2370,
+          "startSec": 2.131,
+          "endSec": 2.37,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 1333,
+      "endMs": 2405,
+      "startSec": 1.333,
+      "endSec": 2.405
+    },
+    {
+      "id": "scene-001-2",
+      "sceneId": "scene-001",
+      "text": "还狂烧 Token？",
+      "words": [
+        {
+          "text": "还",
+          "startMs": 2410,
+          "endMs": 2570,
+          "startSec": 2.41,
+          "endSec": 2.57,
+          "source": "aligned"
+        },
+        {
+          "text": "狂烧",
+          "startMs": 2570,
+          "endMs": 2849,
+          "startSec": 2.57,
+          "endSec": 2.849,
+          "source": "aligned"
+        },
+        {
+          "text": "Token",
+          "startMs": 2849,
+          "endMs": 3320,
+          "startSec": 2.849,
+          "endSec": 3.32,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 2410,
+      "endMs": 3310,
+      "startSec": 2.41,
+      "endSec": 3.31
+    },
+    {
+      "id": "scene-002-0",
+      "sceneId": "scene-002",
+      "text": "帧舟把本地配音",
+      "words": [
+        {
+          "text": "帧",
+          "startMs": 3320,
+          "endMs": 3476,
+          "startSec": 3.32,
+          "endSec": 3.476,
+          "source": "estimated"
+        },
+        {
+          "text": "舟",
+          "startMs": 3476,
+          "endMs": 3632,
+          "startSec": 3.476,
+          "endSec": 3.632,
+          "source": "estimated"
+        },
+        {
+          "text": "把",
+          "startMs": 3632,
+          "endMs": 3711,
+          "startSec": 3.632,
+          "endSec": 3.711,
+          "source": "aligned"
+        },
+        {
+          "text": "本地",
+          "startMs": 3711,
+          "endMs": 3984,
+          "startSec": 3.711,
+          "endSec": 3.984,
+          "source": "aligned"
+        },
+        {
+          "text": "配音",
+          "startMs": 3984,
+          "endMs": 4415,
+          "startSec": 3.984,
+          "endSec": 4.415,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 3320,
+      "endMs": 4410,
+      "startSec": 3.32,
+      "endSec": 4.41
+    },
+    {
+      "id": "scene-002-1",
+      "sceneId": "scene-002",
+      "text": "毫秒级词轨和稳定导出",
+      "words": [
+        {
+          "text": "毫秒",
+          "startMs": 4415,
+          "endMs": 4652,
+          "startSec": 4.415,
+          "endSec": 4.652,
+          "source": "aligned"
+        },
+        {
+          "text": "级",
+          "startMs": 4652,
+          "endMs": 4809,
+          "startSec": 4.652,
+          "endSec": 4.809,
+          "source": "aligned"
+        },
+        {
+          "text": "词轨",
+          "startMs": 4809,
+          "endMs": 5045,
+          "startSec": 4.809,
+          "endSec": 5.045,
+          "source": "aligned"
+        },
+        {
+          "text": "和",
+          "startMs": 5045,
+          "endMs": 5163,
+          "startSec": 5.045,
+          "endSec": 5.163,
+          "source": "aligned"
+        },
+        {
+          "text": "稳定",
+          "startMs": 5163,
+          "endMs": 5439,
+          "startSec": 5.163,
+          "endSec": 5.439,
+          "source": "aligned"
+        },
+        {
+          "text": "导出",
+          "startMs": 5439,
+          "endMs": 5793,
+          "startSec": 5.439,
+          "endSec": 5.793,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 4415,
+      "endMs": 5788,
+      "startSec": 4.415,
+      "endSec": 5.788
+    },
+    {
+      "id": "scene-002-2",
+      "sceneId": "scene-002",
+      "text": "封装成 CLI",
+      "words": [
+        {
+          "text": "封装",
+          "startMs": 5793,
+          "endMs": 5990,
+          "startSec": 5.793,
+          "endSec": 5.99,
+          "source": "aligned"
+        },
+        {
+          "text": "成",
+          "startMs": 5990,
+          "endMs": 6187,
+          "startSec": 5.99,
+          "endSec": 6.187,
+          "source": "aligned"
+        },
+        {
+          "text": "CLI",
+          "startMs": 6187,
+          "endMs": 6743,
+          "startSec": 6.187,
+          "endSec": 6.743,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 5793,
+      "endMs": 6738,
+      "startSec": 5.793,
+      "endSec": 6.738
+    },
+    {
+      "id": "scene-002-3",
+      "sceneId": "scene-002",
+      "text": "直省九成 Token",
+      "words": [
+        {
+          "text": "直省",
+          "startMs": 6743,
+          "endMs": 7057,
+          "startSec": 6.743,
+          "endSec": 7.057,
+          "source": "aligned"
+        },
+        {
+          "text": "九成",
+          "startMs": 7057,
+          "endMs": 7331,
+          "startSec": 7.057,
+          "endSec": 7.331,
+          "source": "aligned"
+        },
+        {
+          "text": "Token",
+          "startMs": 7331,
+          "endMs": 7750,
+          "startSec": 7.331,
+          "endSec": 7.75,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 6743,
+      "endMs": 7740,
+      "startSec": 6.743,
+      "endSec": 7.74
+    },
+    {
+      "id": "scene-003-0",
+      "sceneId": "scene-003",
+      "text": "只需要四行命令",
+      "words": [
+        {
+          "text": "只",
+          "startMs": 7750,
+          "endMs": 7907,
+          "startSec": 7.75,
+          "endSec": 7.907,
+          "source": "aligned"
+        },
+        {
+          "text": "需要",
+          "startMs": 7907,
+          "endMs": 8181,
+          "startSec": 7.907,
+          "endSec": 8.181,
+          "source": "aligned"
+        },
+        {
+          "text": "四行",
+          "startMs": 8181,
+          "endMs": 8455,
+          "startSec": 8.181,
+          "endSec": 8.455,
+          "source": "aligned"
+        },
+        {
+          "text": "命令",
+          "startMs": 8455,
+          "endMs": 8815,
+          "startSec": 8.455,
+          "endSec": 8.815,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 7750,
+      "endMs": 8810,
+      "startSec": 7.75,
+      "endSec": 8.81
+    },
+    {
+      "id": "scene-003-1",
+      "sceneId": "scene-003",
+      "text": "先锁时间轴",
+      "words": [
+        {
+          "text": "先锁",
+          "startMs": 8815,
+          "endMs": 9090,
+          "startSec": 8.815,
+          "endSec": 9.09,
+          "source": "estimated"
+        },
+        {
+          "text": "时间轴",
+          "startMs": 9090,
+          "endMs": 9481,
+          "startSec": 9.09,
+          "endSec": 9.481,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 8815,
+      "endMs": 9585,
+      "startSec": 8.815,
+      "endSec": 9.585
+    },
+    {
+      "id": "scene-003-2",
+      "sceneId": "scene-003",
+      "text": "再自由写 GSAP 动效",
+      "words": [
+        {
+          "text": "再",
+          "startMs": 9590,
+          "endMs": 9772,
+          "startSec": 9.59,
+          "endSec": 9.772,
+          "source": "aligned"
+        },
+        {
+          "text": "自由",
+          "startMs": 9772,
+          "endMs": 9967,
+          "startSec": 9.772,
+          "endSec": 9.967,
+          "source": "aligned"
+        },
+        {
+          "text": "写",
+          "startMs": 9967,
+          "endMs": 10162,
+          "startSec": 9.967,
+          "endSec": 10.162,
+          "source": "aligned"
+        },
+        {
+          "text": "GSAP",
+          "startMs": 10162,
+          "endMs": 10670,
+          "startSec": 10.162,
+          "endSec": 10.67,
+          "source": "aligned"
+        },
+        {
+          "text": "动效",
+          "startMs": 10670,
+          "endMs": 10904,
+          "startSec": 10.67,
+          "endSec": 10.904,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 9590,
+      "endMs": 11029,
+      "startSec": 9.59,
+      "endSec": 11.029
+    },
+    {
+      "id": "scene-003-3",
+      "sceneId": "scene-003",
+      "text": "自动截接触表",
+      "words": [
+        {
+          "text": "自动",
+          "startMs": 11043,
+          "endMs": 11317,
+          "startSec": 11.043,
+          "endSec": 11.317,
+          "source": "aligned"
+        },
+        {
+          "text": "截",
+          "startMs": 11317,
+          "endMs": 11435,
+          "startSec": 11.317,
+          "endSec": 11.435,
+          "source": "aligned"
+        },
+        {
+          "text": "接触",
+          "startMs": 11435,
+          "endMs": 11670,
+          "startSec": 11.435,
+          "endSec": 11.67,
+          "source": "estimated"
+        },
+        {
+          "text": "表",
+          "startMs": 11670,
+          "endMs": 11808,
+          "startSec": 11.67,
+          "endSec": 11.808,
+          "source": "estimated"
+        }
+      ],
+      "startMs": 11043,
+      "endMs": 11803,
+      "startSec": 11.043,
+      "endSec": 11.803
+    },
+    {
+      "id": "scene-003-4",
+      "sceneId": "scene-003",
+      "text": "看图审片",
+      "words": [
+        {
+          "text": "看",
+          "startMs": 11808,
+          "endMs": 11945,
+          "startSec": 11.808,
+          "endSec": 11.945,
+          "source": "estimated"
+        },
+        {
+          "text": "图",
+          "startMs": 11945,
+          "endMs": 12063,
+          "startSec": 11.945,
+          "endSec": 12.063,
+          "source": "aligned"
+        },
+        {
+          "text": "审片",
+          "startMs": 12063,
+          "endMs": 12477,
+          "startSec": 12.063,
+          "endSec": 12.477,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 11808,
+      "endMs": 12472,
+      "startSec": 11.808,
+      "endSec": 12.472
+    },
+    {
+      "id": "scene-003-5",
+      "sceneId": "scene-003",
+      "text": "一键出片",
+      "words": [
+        {
+          "text": "一键",
+          "startMs": 12477,
+          "endMs": 12757,
+          "startSec": 12.477,
+          "endSec": 12.757,
+          "source": "aligned"
+        },
+        {
+          "text": "出片",
+          "startMs": 12757,
+          "endMs": 13037,
+          "startSec": 12.757,
+          "endSec": 13.037,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 12477,
+      "endMs": 13162,
+      "startSec": 12.477,
+      "endSec": 13.162
+    },
+    {
+      "id": "scene-004-0",
+      "sceneId": "scene-004",
+      "text": "全流程本地 CPU 运行",
+      "words": [
+        {
+          "text": "全",
+          "startMs": 13322,
+          "endMs": 13440,
+          "startSec": 13.322,
+          "endSec": 13.44,
+          "source": "aligned"
+        },
+        {
+          "text": "流程",
+          "startMs": 13440,
+          "endMs": 13714,
+          "startSec": 13.44,
+          "endSec": 13.714,
+          "source": "aligned"
+        },
+        {
+          "text": "本地",
+          "startMs": 13714,
+          "endMs": 13950,
+          "startSec": 13.714,
+          "endSec": 13.95,
+          "source": "aligned"
+        },
+        {
+          "text": "CPU",
+          "startMs": 13950,
+          "endMs": 14303,
+          "startSec": 13.95,
+          "endSec": 14.303,
+          "source": "aligned"
+        },
+        {
+          "text": "运行",
+          "startMs": 14303,
+          "endMs": 14739,
+          "startSec": 14.303,
+          "endSec": 14.739,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 13322,
+      "endMs": 14734,
+      "startSec": 13.322,
+      "endSec": 14.734
+    },
+    {
+      "id": "scene-004-1",
+      "sceneId": "scene-004",
+      "text": "零显卡门槛",
+      "words": [
+        {
+          "text": "零",
+          "startMs": 14739,
+          "endMs": 14897,
+          "startSec": 14.739,
+          "endSec": 14.897,
+          "source": "aligned"
+        },
+        {
+          "text": "显卡",
+          "startMs": 14897,
+          "endMs": 15134,
+          "startSec": 14.897,
+          "endSec": 15.134,
+          "source": "aligned"
+        },
+        {
+          "text": "门槛",
+          "startMs": 15134,
+          "endMs": 15480,
+          "startSec": 15.134,
+          "endSec": 15.48,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 14739,
+      "endMs": 15475,
+      "startSec": 14.739,
+      "endSec": 15.475
+    },
+    {
+      "id": "scene-004-2",
+      "sceneId": "scene-004",
+      "text": "还能和实拍素材混合编排",
+      "words": [
+        {
+          "text": "还",
+          "startMs": 15480,
+          "endMs": 15598,
+          "startSec": 15.48,
+          "endSec": 15.598,
+          "source": "aligned"
+        },
+        {
+          "text": "能",
+          "startMs": 15598,
+          "endMs": 15677,
+          "startSec": 15.598,
+          "endSec": 15.677,
+          "source": "aligned"
+        },
+        {
+          "text": "和",
+          "startMs": 15677,
+          "endMs": 15834,
+          "startSec": 15.677,
+          "endSec": 15.834,
+          "source": "aligned"
+        },
+        {
+          "text": "实拍",
+          "startMs": 15834,
+          "endMs": 16110,
+          "startSec": 15.834,
+          "endSec": 16.11,
+          "source": "aligned"
+        },
+        {
+          "text": "素材",
+          "startMs": 16110,
+          "endMs": 16346,
+          "startSec": 16.11,
+          "endSec": 16.346,
+          "source": "aligned"
+        },
+        {
+          "text": "混合",
+          "startMs": 16346,
+          "endMs": 16582,
+          "startSec": 16.346,
+          "endSec": 16.582,
+          "source": "aligned"
+        },
+        {
+          "text": "编排",
+          "startMs": 16582,
+          "endMs": 16858,
+          "startSec": 16.582,
+          "endSec": 16.858,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 15480,
+      "endMs": 16983,
+      "startSec": 15.48,
+      "endSec": 16.983
+    },
+    {
+      "id": "scene-005-0",
+      "sceneId": "scene-005",
+      "text": "你现在看到的这条片",
+      "words": [
+        {
+          "text": "你",
+          "startMs": 17040,
+          "endMs": 17171,
+          "startSec": 17.04,
+          "endSec": 17.171,
+          "source": "aligned"
+        },
+        {
+          "text": "现在",
+          "startMs": 17171,
+          "endMs": 17406,
+          "startSec": 17.171,
+          "endSec": 17.406,
+          "source": "aligned"
+        },
+        {
+          "text": "看到",
+          "startMs": 17406,
+          "endMs": 17602,
+          "startSec": 17.406,
+          "endSec": 17.602,
+          "source": "aligned"
+        },
+        {
+          "text": "的",
+          "startMs": 17602,
+          "endMs": 17719,
+          "startSec": 17.602,
+          "endSec": 17.719,
+          "source": "aligned"
+        },
+        {
+          "text": "这",
+          "startMs": 17719,
+          "endMs": 17797,
+          "startSec": 17.719,
+          "endSec": 17.797,
+          "source": "aligned"
+        },
+        {
+          "text": "条片",
+          "startMs": 17797,
+          "endMs": 18220,
+          "startSec": 17.797,
+          "endSec": 18.22,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 17040,
+      "endMs": 18215,
+      "startSec": 17.04,
+      "endSec": 18.215
+    },
+    {
+      "id": "scene-005-1",
+      "sceneId": "scene-005",
+      "text": "就是 AI Agent 调用帧舟",
+      "words": [
+        {
+          "text": "就是",
+          "startMs": 18220,
+          "endMs": 18480,
+          "startSec": 18.22,
+          "endSec": 18.48,
+          "source": "aligned"
+        },
+        {
+          "text": "AI",
+          "startMs": 18480,
+          "endMs": 18714,
+          "startSec": 18.48,
+          "endSec": 18.714,
+          "source": "aligned"
+        },
+        {
+          "text": "Agent",
+          "startMs": 18714,
+          "endMs": 19094,
+          "startSec": 18.714,
+          "endSec": 19.094,
+          "source": "estimated"
+        },
+        {
+          "text": "调用",
+          "startMs": 19094,
+          "endMs": 19299,
+          "startSec": 19.094,
+          "endSec": 19.299,
+          "source": "estimated"
+        },
+        {
+          "text": "帧",
+          "startMs": 19299,
+          "endMs": 19475,
+          "startSec": 19.299,
+          "endSec": 19.475,
+          "source": "estimated"
+        },
+        {
+          "text": "舟",
+          "startMs": 19475,
+          "endMs": 19650,
+          "startSec": 19.475,
+          "endSec": 19.65,
+          "source": "estimated"
+        }
+      ],
+      "startMs": 18220,
+      "endMs": 19645,
+      "startSec": 18.22,
+      "endSec": 19.645
+    },
+    {
+      "id": "scene-005-2",
+      "sceneId": "scene-005",
+      "text": "全本地生成的",
+      "words": [
+        {
+          "text": "全",
+          "startMs": 19650,
+          "endMs": 19806,
+          "startSec": 19.65,
+          "endSec": 19.806,
+          "source": "aligned"
+        },
+        {
+          "text": "本地",
+          "startMs": 19806,
+          "endMs": 20079,
+          "startSec": 19.806,
+          "endSec": 20.079,
+          "source": "aligned"
+        },
+        {
+          "text": "生成",
+          "startMs": 20079,
+          "endMs": 20313,
+          "startSec": 20.079,
+          "endSec": 20.313,
+          "source": "aligned"
+        },
+        {
+          "text": "的",
+          "startMs": 20313,
+          "endMs": 20414,
+          "startSec": 20.313,
+          "endSec": 20.414,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 19650,
+      "endMs": 20539,
+      "startSec": 19.65,
+      "endSec": 20.539
+    },
+    {
+      "id": "scene-005-3",
+      "sceneId": "scene-005",
+      "text": "帧舟，开源免费",
+      "words": [
+        {
+          "text": "帧",
+          "startMs": 20555,
+          "endMs": 20725,
+          "startSec": 20.555,
+          "endSec": 20.725,
+          "source": "estimated"
+        },
+        {
+          "text": "舟",
+          "startMs": 20725,
+          "endMs": 20925,
+          "startSec": 20.725,
+          "endSec": 20.925,
+          "source": "estimated"
+        },
+        {
+          "text": "开源",
+          "startMs": 21085,
+          "endMs": 21457,
+          "startSec": 21.085,
+          "endSec": 21.457,
+          "source": "aligned"
+        },
+        {
+          "text": "免费",
+          "startMs": 21457,
+          "endMs": 21763,
+          "startSec": 21.457,
+          "endSec": 21.763,
+          "source": "aligned"
+        }
+      ],
+      "startMs": 20555,
+      "endMs": 21888,
+      "startSec": 20.555,
+      "endSec": 21.888
+    }
+  ],
+  "beats": [
+    {
+      "kind": "scene-start",
+      "timeMs": 0,
+      "timeSec": 0,
+      "sceneId": "scene-001",
+      "label": "让 AI 写代码做视频，为什么总是音画错位还狂烧 Token？"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 39,
+      "timeSec": 0.039,
+      "sceneId": "scene-001",
+      "label": "让 AI 写代码做视频"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 1333,
+      "timeSec": 1.333,
+      "sceneId": "scene-001",
+      "label": "为什么总是音画错位"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 2410,
+      "timeSec": 2.41,
+      "sceneId": "scene-001",
+      "label": "还狂烧 Token？"
+    },
+    {
+      "kind": "scene-start",
+      "timeMs": 3320,
+      "timeSec": 3.32,
+      "sceneId": "scene-002",
+      "label": "帧舟把本地配音、毫秒级词轨和稳定导出封装成 CLI，直省九成 Token。"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 3320,
+      "timeSec": 3.32,
+      "sceneId": "scene-002",
+      "label": "帧舟把本地配音"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 4415,
+      "timeSec": 4.415,
+      "sceneId": "scene-002",
+      "label": "毫秒级词轨和稳定导出"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 5793,
+      "timeSec": 5.793,
+      "sceneId": "scene-002",
+      "label": "封装成 CLI"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 6743,
+      "timeSec": 6.743,
+      "sceneId": "scene-002",
+      "label": "直省九成 Token"
+    },
+    {
+      "kind": "scene-start",
+      "timeMs": 7750,
+      "timeSec": 7.75,
+      "sceneId": "scene-003",
+      "label": "只需要四行命令：先锁时间轴，再自由写 GSAP 动效，自动截接触表看图审片，一键出片。"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 7750,
+      "timeSec": 7.75,
+      "sceneId": "scene-003",
+      "label": "只需要四行命令"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 8815,
+      "timeSec": 8.815,
+      "sceneId": "scene-003",
+      "label": "先锁时间轴"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 9590,
+      "timeSec": 9.59,
+      "sceneId": "scene-003",
+      "label": "再自由写 GSAP 动效"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 11043,
+      "timeSec": 11.043,
+      "sceneId": "scene-003",
+      "label": "自动截接触表"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 11808,
+      "timeSec": 11.808,
+      "sceneId": "scene-003",
+      "label": "看图审片"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 12477,
+      "timeSec": 12.477,
+      "sceneId": "scene-003",
+      "label": "一键出片"
+    },
+    {
+      "kind": "scene-start",
+      "timeMs": 13250,
+      "timeSec": 13.25,
+      "sceneId": "scene-004",
+      "label": "全流程本地 CPU 运行，零显卡门槛，还能和实拍素材混合编排。"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 13322,
+      "timeSec": 13.322,
+      "sceneId": "scene-004",
+      "label": "全流程本地 CPU 运行"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 14739,
+      "timeSec": 14.739,
+      "sceneId": "scene-004",
+      "label": "零显卡门槛"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 15480,
+      "timeSec": 15.48,
+      "sceneId": "scene-004",
+      "label": "还能和实拍素材混合编排"
+    },
+    {
+      "kind": "scene-start",
+      "timeMs": 17040,
+      "timeSec": 17.04,
+      "sceneId": "scene-005",
+      "label": "你现在看到的这条片，就是 AI Agent 调用帧舟全本地生成的。帧舟，开源免费。"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 17040,
+      "timeSec": 17.04,
+      "sceneId": "scene-005",
+      "label": "你现在看到的这条片"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 18220,
+      "timeSec": 18.22,
+      "sceneId": "scene-005",
+      "label": "就是 AI Agent 调用帧舟"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 19650,
+      "timeSec": 19.65,
+      "sceneId": "scene-005",
+      "label": "全本地生成的"
+    },
+    {
+      "kind": "cue-start",
+      "timeMs": 20555,
+      "timeSec": 20.555,
+      "sceneId": "scene-005",
+      "label": "帧舟，开源免费"
+    }
+  ]
+}

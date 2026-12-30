@@ -4,7 +4,7 @@
 
 当前源码版本见 `package.json`。Windows 安装包和对应版本说明见 [GitHub Releases](https://github.com/hafung/LocalVideoFactory/releases/latest)；希望自行构建或体验未发布改动时，请按下文准备环境与资源。
 
-帧舟的源码托管在 `hafung/LocalVideoFactory`。本地数据目录和 CLI 命令沿用 `voxweave`，已有工程、模型缓存和脚本可以继续使用。
+帧舟的源码托管在 `hafung/LocalVideoFactory`。推荐使用 `frameskiff` 命令，本地数据目录和旧命令保留 `voxweave`，已有工程、模型缓存和脚本可以继续使用。
 
 ## 环境
 
@@ -43,7 +43,7 @@ pnpm setup:scene-model
 
 还需要兼容的原生 Qwen3-TTS 引擎，见[引擎资源说明](../resources/engine/README.md)；已有构建产物可通过 `scripts/import-qwen-engine.ps1 -SourceDir <目录>` 导入。开发环境可通过设置界面或环境变量指定引擎与模型。
 
-用当前源码打包的普通 Windows 安装包会在首次启动自动准备配音和字幕模型（约占 4.8 GB）。下载支持后台运行、断点续传、校验和重试。「创作设置」可按需下载智能分镜和原片选段（约 3.4 GB）、按意思找本地素材（约 640 MB）和音色克隆（约 3.9 GB）。完整离线便携包会校验并携带这些资源。
+Windows 安装版首次启动可选「免下载体验」，也可确认存储位置后下载配音和字幕模型（约占 4.8 GB）。下载支持后台运行、断点续传、校验和重试。「创作设置」可按需下载智能分镜和原片选段（约 3.4 GB）、按意思找本地素材（约 640 MB）和音色克隆（约 3.9 GB）。完整离线便携包会校验并携带这些资源。
 
 [分镜模型说明](../resources/scene-planner/README.md) · [语义模型说明](../resources/semantic/README.md) · [FFmpeg](../resources/ffmpeg/README.md) · [渲染浏览器](../resources/browser/README.md)
 
@@ -139,46 +139,60 @@ UI 开发与单元测试可在 Linux/WSL 进行；当前仓库尚未提供完整
 
 ## CLI、Code-to-Video 创意闭环与 Agent Skill
 
-CLI 保留 `voxweave` 命令名（兼容旧版 `--text`/`--output` 单条配音用法），同时提供面向外部 AI Harness（Claude Code、Codex、Cursor、Antigravity 等）与脚本自动化的完整子命令体系：
+源码运行请先完成上面的 `pnpm install` 和 `pnpm build`。建议使用 `pnpm frameskiff`，旧的 `pnpm cli` 仍然可用。Windows 安装目录提供 `resources\cli\frameskiff.cmd` 和 `resources\cli\voxweave.cmd`，两者调用相同入口，安装程序不修改 PATH。运行本地 Windows 开发脚本也会在 `.windows-stage-local` 生成两个命令文件。
+
+### 不下载模型，先跑通导出
+
+```bash
+pnpm frameskiff demo -o ./work/first --json
+pnpm frameskiff snapshot ./work/first/edit-plan.json --scale 0.5 --json
+pnpm frameskiff render ./work/first/edit-plan.json -o ./work/first.mp4 --json
+```
+
+`demo` 只接受新目录，生成可编辑的 `edit-plan.json`、`timeline.json` 与 `artifacts/narration.wav`。示例按录音停顿切分字幕，句内词时为估算值。项目文件中的录音路径指向本机，移动工程后需同步修改。时间轴使用相对路径。复现 22 秒宣传片请参阅[五幕工程指南](../examples/code-to-video/README.md)。
+
+### 为自己的讲稿配音和编排动效
+
+`scaffold` 的 `--preset` 可选 `editorial-motion`（分章排版）、`tech-showcase`（重复传入 `--asset` 可按顺序循环展示截图）、`data-story`（从文案中提取 0–100% 的比例，缺少时展示分镜时长）或 `blank`（空白工作区）。可生成横屏、竖屏和方形画面。原有 `voxweave` 和单条配音参数继续兼容。
 
 ```powershell
 # 1. 环境与能力自检（支持 --json 机器可读输出）
-pnpm cli doctor --json
+pnpm frameskiff doctor --json
 
 # 2. 锁定主时钟：生成本地配音 + 毫秒级词轨 timeline.json + edit-plan.json + SRT/ASS
 #    （也支持 --audio voice.wav 直接对齐已有录音，或 --external-tts-url 接入外部 TTS）
-pnpm cli narrate --script-file .\script.txt --voice vivian --aspect 9:16 -o .\work\job --json
+pnpm frameskiff narrate --script-file .\script.txt --voice vivian --aspect 9:16 -o .\work\job --json
 
 # 3a. 纯自由 Code-to-Video 模式：初始化可自由编写 HTML/CSS/SVG/GSAP 的创意工作区
-pnpm cli scaffold --timeline .\work\job\timeline.json --preset editorial-motion -o .\work\studio --json
+pnpm frameskiff scaffold --timeline .\work\job\timeline.json --preset editorial-motion -o .\work\studio --json
 
 # 3b. 混合模式：在 edit-plan.json 中局部注入自定义 HTML/CSS/GSAP 高光分镜，并匹配本地素材目录
-pnpm cli inject .\work\job\edit-plan.json --scene scene-001 --html .\hero.html --js .\hero.js --hide-captions --media-dir .\clips --json
+pnpm frameskiff inject .\work\job\edit-plan.json --scene scene-001 --html .\hero.html --js .\hero.js --hide-captions --media-dir .\clips --json
 
 # 4. 校验与视觉自检（输出关键帧 PNG 与带时间戳的分镜接触表 contact-sheet.png）
-pnpm cli validate .\work\studio --runtime --json
-pnpm cli snapshot .\work\studio --scale 0.5 --json
+pnpm frameskiff validate .\work\studio --runtime --json
+pnpm frameskiff snapshot .\work\studio --scale 0.5 --json
 
 # 5. 导出标准 MP4（支持 BGM 人声闪避混音与一键发布包）
-pnpm cli render .\work\studio -o .\work\final.mp4 --bgm .\bgm.mp3 --publish-platform douyin --json
+pnpm frameskiff render .\work\studio -o .\work\final.mp4 --bgm .\bgm.mp3 --publish-platform douyin --json
 
 # 6. 批量生产（按 batch.json 一次产出多条不同切入点成片）
-pnpm cli batch .\batch.json -o .\work\batch-out --json
+pnpm frameskiff batch .\batch.json -o .\work\batch-out --json
 
 # 7. 安装内置的 Code-to-Video Agent Skill（SKILL.md + 动效范式与协议参考）
-pnpm cli skill --install .claude/skills/frameskiff-video
+pnpm frameskiff skill --install .claude/skills/frameskiff-video
 ```
 
-安装包中的应用可通过 `FrameSkiff.exe --cli <子命令>` 或安装目录下的 `resources\cli\voxweave.cmd` 直接调用同一入口（`doctor`、`scaffold`、`inject`、`validate`、`snapshot`、`render`、`skill` 等命令不会触发额外的本地 TTS 模型下载）。
+安装包中的应用可通过 `FrameSkiff.exe --cli <子命令>` 或安装目录下的 `resources\cli\frameskiff.cmd` 直接调用同一入口（`doctor`、`scaffold`、`inject`、`validate`、`snapshot`、`render`、`skill` 等命令不会触发额外的本地 TTS 模型下载）。
 
 **macOS / Linux 原生运行 CLI**（自动探测 Homebrew FFmpeg、系统 Chrome/Chromium 及 macOS 内置 `say` 语音）：
 
 ```bash
 brew install ffmpeg   # macOS（Linux 使用 apt/dnf 安装 ffmpeg 与 chromium）
 pnpm install && pnpm build
-node dist-electron/cli/voxweave.js doctor --json
+pnpm frameskiff doctor --json
 # macOS 零下载试跑（也可改用 --external-tts-url 或 --audio）
-node dist-electron/cli/voxweave.js narrate --script "你好帧舟。" --system-tts --skip-alignment -o ./work/job --json
+pnpm frameskiff narrate --script "你好帧舟。" --system-tts --skip-alignment -o ./work/job --json
 # 端到端跨平台 CLI 冒烟验证（包含纯自由 Code-to-Video 与混合自定义分镜导出）
 pnpm smoke:cli
 ```
@@ -186,8 +200,12 @@ pnpm smoke:cli
 旧版单条配音命令仍完全兼容：
 
 ```powershell
-pnpm cli --text '一段文案，自动成为一条片。' --output .\hello.mp3 --format mp3 --language Chinese
+pnpm frameskiff --text '一段文案，自动成为一条片。' --output .\hello.mp3 --format mp3 --language Chinese
 ```
+
+### Windows 安装包免模型回归
+
+在 Windows PowerShell 运行 `.\scripts\smoke-demo-windows.ps1 -AppDir .\release\win-unpacked -Export`。脚本使用新的临时用户目录，检查两个命令名，打开欢迎页示例并切换模板，验证预览和 MP4 导出。输出路径显示在终端，省略 `-Export` 可以只测预览。
 
 ## 验证与打包
 

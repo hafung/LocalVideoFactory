@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "mode": "custom",
+  "preset": "tech-showcase",
+  "createdAt": "2026-12-27T03:13:56.317Z",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "durationMs": 22000,
+  "audioPath": "assets/narration.wav",
+  "timelinePath": "timeline.json",
+  "narrationVolume": 1,
+  "playbackRate": 1,
+  "bgm": {
+    "path": "assets/Wake.wav",
+    "volume": 0.14,
+    "ducking": false
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "voxweave",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "packageManager": "pnpm@10.33.0",
   "private": true,
   "description": "帧舟 FrameSkiff · Local AI video workspace for script-to-video and talking-head editing",
@@ -15,6 +15,7 @@
   "author": "FrameSkiff Contributors",
   "main": "dist-electron/electron/main.js",
   "bin": {
+    "frameskiff": "dist-electron/cli/voxweave.js",
     "voxweave": "dist-electron/cli/voxweave.js"
   },
   "type": "module",
@@ -25,7 +26,9 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run --exclude \"dist-electron/**\" --exclude \".windows-smoke/**\" --exclude \".windows-stage-*/**\"",
     "start": "electron .",
+    "frameskiff": "tsx cli/voxweave.ts",
     "cli": "tsx cli/voxweave.ts",
+    "demo:v07": "node examples/code-to-video/prepare.mjs",
     "smoke:cli": "node scripts/smoke-cli-e2e.mjs",
     "verify:resources": "node scripts/verify-offline-resources.mjs",
     "setup:scene-model": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-scene-model.ps1 -Download",

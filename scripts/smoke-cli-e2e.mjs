@@ -105,6 +105,11 @@ async function main() {
     const skillRes = await runCliJson(['skill', '--install', skillDest, '--json']);
     assert(existsSync(path.join(skillRes.installedDir, 'SKILL.md')), 'Installed SKILL.md must exist');
 
+    const demo = await runCliJson(['demo', '-o', path.join(tempRoot, 'demo'), '--json']);
+    assert(existsSync(demo.editPlanPath) && existsSync(demo.timelinePath), 'demo must produce a plan and timeline');
+    const demoSnap = await runCliJson(['snapshot', demo.editPlanPath, '--scale', '0.25', '--json']);
+    assert(demoSnap.ok && demoSnap.frames.length === 3, 'the bundled demo must work before downloading models');
+
     // 3. Narrate (using tone WAV fixture so CI works without 4.8GB model weights)
     const audioFixture = path.join(tempRoot, 'narration-fixture.wav');
     await writeFile(audioFixture, createToneWav(2.6));

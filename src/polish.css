@@ -1424,3 +1424,35 @@ select optgroup {
     padding: 16px;
   }
 }
+
+/* A local, editable example is available even before the model download. */
+.demo-invite {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  background: linear-gradient(110deg, #242b1c, #171b19);
+  border: 1px solid #d9ff6938;
+  border-radius: 12px;
+  padding: 16px;
+  font-size: 14px;
+}
+.demo-invite small { display: block; margin-top: 5px; color: #bec5bb; font-size: 12px; line-height: 1.55; }
+.demo-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: #d9ff69;
+  color: #161b0f;
+  border: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.demo-open:hover:not(:disabled) { background: #e7ff9c; }
+.demo-open:disabled { opacity: .55; }
+.empty-preview .demo-open { margin-top: 18px; }
+.demo-hint b { color: #d9ff69; }

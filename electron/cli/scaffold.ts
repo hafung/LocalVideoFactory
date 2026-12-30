@@ -9,6 +9,7 @@ import {
   type TimelineDocument
 } from '../../shared/cli-contract.js';
 import type { AspectRatio } from '../../shared/templates.js';
+import { motionMarkup, motionScript, motionStyles } from './motion-presets.js';
 import { createStandaloneTimeline } from './narrate.js';
 
 export type ScaffoldPreset = 'editorial-motion' | 'tech-showcase' | 'data-story' | 'blank';
@@ -272,35 +273,7 @@ function starterScript(preset: ScaffoldPreset, captionsOverlay: boolean): string
   sceneLayer.appendChild(intro);
   mainTl.set(intro, { autoAlpha: 1 }, 0);
   mainTl.fromTo(intro.querySelector('.scene-title'), { autoAlpha: 0, y: 28 }, { autoAlpha: 1, y: 0, duration: 0.55, ease: 'power3.out' }, 0.08);
-  mainTl.fromTo(intro.querySelector('.scene-rule'), { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: 'power2.out' }, 0.2);` : `// Starter scene choreography auto-generated from timeline.json.
-  // Replace or upgrade each scene block with bespoke SVG diagrams, charts, code mockups, or kinetic layouts!
-  for (const scene of timelineData.scenes) {
-    const section = document.createElement('section');
-    section.className = 'scene-card';
-    section.dataset.sceneId = scene.id;
-    const step = String(scene.index + 1).padStart(2, '0') + ' / ' + String(timelineData.scenes.length).padStart(2, '0');
-    const tags = (scene.keywords || []).slice(0, 3).map(k => '<span class="scene-tag"># ' + k.replace(/</g, '&lt;') + '</span>').join('');
-    section.innerHTML = [
-      '<div class="scene-eyebrow"><span>SCENE ' + step + '</span></div>',
-      '<h1 class="scene-title">' + scene.script.replace(/</g, '&lt;') + '</h1>',
-      '<div class="scene-rule"></div>',
-      tags ? '<div class="scene-tags">' + tags + '</div>' : ''
-    ].join('');
-    sceneLayer.appendChild(section);
-
-    const s = scene.startSec;
-    const d = scene.durationSec;
-    mainTl.set(section, { autoAlpha: 0 }, 0);
-    mainTl.set(section, { autoAlpha: 1 }, s);
-    mainTl.fromTo(section.querySelector('.scene-eyebrow'), { autoAlpha: 0, y: 16 }, { autoAlpha: 1, y: 0, duration: Math.min(0.32, d * 0.25), ease: 'power2.out', immediateRender: false }, s + 0.02);
-    mainTl.fromTo(section.querySelector('.scene-title'), { autoAlpha: 0, y: 30 }, { autoAlpha: 1, y: 0, duration: Math.min(0.45, d * 0.35), ease: 'power3.out', immediateRender: false }, s + 0.08);
-    mainTl.fromTo(section.querySelector('.scene-rule'), { scaleX: 0 }, { scaleX: 1, duration: Math.min(0.45, d * 0.35), ease: 'power2.out', immediateRender: false }, s + 0.16);
-    const tagNodes = section.querySelectorAll('.scene-tag');
-    if (tagNodes.length) {
-      mainTl.fromTo(tagNodes, { autoAlpha: 0, y: 16 }, { autoAlpha: 1, y: 0, stagger: 0.07, duration: 0.28, ease: 'power2.out', immediateRender: false }, s + 0.22);
-    }
-    mainTl.set(section, { autoAlpha: 0 }, s + d);
-  }`}
+  mainTl.fromTo(intro.querySelector('.scene-rule'), { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: 'power2.out' }, 0.2);` : motionScript}
 
   mainTl.set({}, {}, durationSec);
   window.__timelines = window.__timelines || {};
@@ -338,6 +311,9 @@ export async function scaffoldCustomWorkspace(options: ScaffoldOptions): Promise
   const workspace = path.resolve(options.outDir);
   const assetsDir = path.join(workspace, 'assets');
   const preset: ScaffoldPreset = options.preset ?? 'editorial-motion';
+  if (!['editorial-motion', 'tech-showcase', 'data-story', 'blank'].includes(preset)) {
+    throw new Error('未知的动画预设 ' + preset);
+  }
   await mkdir(assetsDir, { recursive: true });
   await prepareRuntimeFiles(workspace);
 
@@ -424,10 +400,10 @@ export async function scaffoldCustomWorkspace(options: ScaffoldOptions): Promise
   <script>window.__timelines = window.__timelines || {};</script>
 </head>
 <body>
-  <main id="stage" data-composition-id="voxweave-main" data-start="0" data-duration="${durationSec}" data-width="${width}" data-height="${height}">
+  <main id="stage" class="${preset}" data-composition-id="voxweave-main" data-start="0" data-duration="${durationSec}" data-width="${width}" data-height="${height}">
     <div class="bg-grid" aria-hidden="true"></div>
     <div class="progress-rail" aria-hidden="true"><span class="progress-fill"></span></div>
-    <div id="scene-layer"></div>
+    <div id="scene-layer">${motionMarkup(preset, normalizedTimeline, options.assets ?? [])}</div>
     ${captionLayerTag}${audioTag}
   </main>
   <script>window.__VOXWEAVE_TIMELINE__ = ${safeJsonInline(normalizedTimeline)};</script>
@@ -454,7 +430,7 @@ export async function scaffoldCustomWorkspace(options: ScaffoldOptions): Promise
 
   await Promise.all([
     writeFile(timelinePath, `${JSON.stringify(normalizedTimeline, null, 2)}\n`, 'utf8'),
-    writeFile(stylesPath, starterCss(preset, width, height), 'utf8'),
+    writeFile(stylesPath, starterCss(preset, width, height) + (preset === 'blank' ? '' : motionStyles(width, height)), 'utf8'),
     writeFile(sceneScriptPath, starterScript(preset, captionsOverlay), 'utf8'),
     writeFile(indexPath, html, 'utf8'),
     writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
